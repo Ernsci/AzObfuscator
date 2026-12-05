@@ -93,14 +93,38 @@ public final class ValueProtectionTransformer {
                 AbstractInsnNode next = insn.getNext();
                 if (!skipStrings && insn instanceof LdcInsnNode ldc && ldc.cst instanceof String original) {
                     if (shouldProtectString(original, options)) {
-                        int key = buildKey ^ random.nextInt();
-                        String encoded = encodeString(original, key);
-                        InsnList rep = new InsnList();
-                        rep.add(new LdcInsnNode(encoded));
-                        rep.add(intNode(key));
-                        rep.add(new MethodInsnNode(Opcodes.INVOKESTATIC, node.name, STR_DECODER, STR_DESC, false));
-                        method.instructions.insertBefore(ldc, rep);
-                        method.instructions.remove(ldc);
+                        int salt = (method.name.hashCode() * 31) ^ method.desc.hashCode();
+                        if (original.length() > 8) {
+                            int mid = original.length() / 2;
+                            String a = original.substring(0, mid);
+                            String b = original.substring(mid);
+                            int keyA = buildKey ^ random.nextInt() ^ salt;
+                            int keyB = buildKey ^ random.nextInt() ^ (salt * 17);
+                            InsnList rep = new InsnList();
+                            rep.add(new TypeInsnNode(Opcodes.NEW, "java/lang/StringBuilder"));
+                            rep.add(new InsnNode(Opcodes.DUP));
+                            rep.add(new MethodInsnNode(Opcodes.INVOKESPECIAL, "java/lang/StringBuilder", "<init>", "()V", false));
+                            rep.add(new LdcInsnNode(encodeString(a, keyA)));
+                            rep.add(intNode(keyA));
+                            rep.add(new MethodInsnNode(Opcodes.INVOKESTATIC, node.name, STR_DECODER, STR_DESC, false));
+                            rep.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, "java/lang/StringBuilder", "append", "(Ljava/lang/String;)Ljava/lang/StringBuilder;", false));
+                            rep.add(new LdcInsnNode(encodeString(b, keyB)));
+                            rep.add(intNode(keyB));
+                            rep.add(new MethodInsnNode(Opcodes.INVOKESTATIC, node.name, STR_DECODER, STR_DESC, false));
+                            rep.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, "java/lang/StringBuilder", "append", "(Ljava/lang/String;)Ljava/lang/StringBuilder;", false));
+                            rep.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, "java/lang/StringBuilder", "toString", "()Ljava/lang/String;", false));
+                            method.instructions.insertBefore(ldc, rep);
+                            method.instructions.remove(ldc);
+                        } else {
+                            int key = buildKey ^ random.nextInt() ^ salt;
+                            String encoded = encodeString(original, key);
+                            InsnList rep = new InsnList();
+                            rep.add(new LdcInsnNode(encoded));
+                            rep.add(intNode(key));
+                            rep.add(new MethodInsnNode(Opcodes.INVOKESTATIC, node.name, STR_DECODER, STR_DESC, false));
+                            method.instructions.insertBefore(ldc, rep);
+                            method.instructions.remove(ldc);
+                        }
                         changedStrings = true;
                     }
                 } else if (!skipStrings && insn instanceof InvokeDynamicInsnNode indy && isStringConcat(indy)) {
@@ -110,7 +134,7 @@ public final class ValueProtectionTransformer {
                 } else if (!skipInts) {
                     Integer intVal = readIntConst(insn);
                     if (intVal != null && shouldProtectInt(method, insn, intVal)) {
-                        int key = buildKey ^ random.nextInt();
+                        int key = buildKey ^ random.nextInt() ^ method.name.hashCode();
                         int encoded = intVal ^ key;
                         InsnList rep = new InsnList();
                         rep.add(intNode(encoded));
@@ -122,7 +146,7 @@ public final class ValueProtectionTransformer {
                     } else {
                         Long longVal = readLongConst(insn);
                         if (longVal != null && shouldProtectLong(method, insn, longVal)) {
-                            int key = buildKey ^ random.nextInt();
+                            int key = buildKey ^ random.nextInt() ^ method.name.hashCode();
                             long encoded = longVal ^ (((long) key << 32) | (key & 0xffffffffL));
                             InsnList rep = new InsnList();
                             rep.add(new LdcInsnNode(encoded));
