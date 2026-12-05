@@ -14,18 +14,19 @@ public final class DependencyAnalyzer {
         for (ClassAnalysis analysis : result.classes().values()) {
             for (String ref : analysis.referencedClasses()) {
                 if (ref == null || ref.isBlank()) continue;
-                if (result.isPluginClass(ref)) continue;
-                result.externalReferencedClasses().add(ref);
+                String normalized = ref.startsWith("[") ? ref.substring(ref.lastIndexOf('[') + 1) : ref;
+                if (normalized.startsWith("L") && normalized.endsWith(";")) normalized = normalized.substring(1, normalized.length() - 1);
+                if (normalized.isBlank()) continue;
+                if (result.isPluginClass(normalized)) continue;
+                result.externalReferencedClasses().add(normalized);
 
-                if (isServerApi(ref)) {
-                    // server API reference only; caller class may still be own code.
+                if (isServerApi(normalized)) {
                     continue;
                 }
-                if (isJdk(ref)) {
+                if (isJdk(normalized)) {
                     continue;
                 }
-                // Unknown/external/shaded dependency reference.
-                analysis.classSymbol().mark(SafetyClassification.CAUTION, "References external/unknown class: " + ref);
+                analysis.classSymbol().mark(SafetyClassification.CAUTION, "References external/unknown class: " + normalized);
             }
         }
     }

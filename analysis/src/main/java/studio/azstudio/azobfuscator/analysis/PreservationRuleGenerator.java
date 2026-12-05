@@ -40,13 +40,27 @@ public final class PreservationRuleGenerator {
             boolean implementsExternal = node.interfaces != null && node.interfaces.stream().anyMatch(i -> !result.isPluginClass(i) && !DependencyAnalyzer.isJdk(i));
             if (extendsExternal || implementsExternal) {
                 analysis.classSymbol().mark(SafetyClassification.CAUTION, "Extends/implements external type");
+                boolean bukkitListener = node.interfaces != null && node.interfaces.contains("org/bukkit/event/Listener");
+                boolean bukkitCommand = node.interfaces != null && (node.interfaces.contains("org/bukkit/command/CommandExecutor") || node.interfaces.contains("org/bukkit/command/TabCompleter") || node.interfaces.contains("org/bukkit/command/TabExecutor"));
+                boolean bukkitPlugin = "org/bukkit/plugin/java/JavaPlugin".equals(node.superName) || "org/bukkit/plugin/java/JavaPlugin".equals(node.name);
                 for (MethodNode method : node.methods) {
                     SymbolRecord rec = analysis.methods().get(method.name + method.desc);
                     if (rec == null) continue;
                     if (isSpecial(method.name)) {
                         rec.mark(SafetyClassification.PRESERVE, "JVM special method");
+                    } else if (bukkitListener && (hasEventHandlerAnnotation(method) || looksLikeBukkitEventHandler(method))) {
+                        rec.mark(SafetyClassification.PRESERVE, "Bukkit event handler method");
+                    } else if (bukkitCommand && ("onCommand".equals(method.name) || "onTabComplete".equals(method.name))) {
+                        rec.mark(SafetyClassification.PRESERVE, "Bukkit command callback");
+                    } else if (bukkitPlugin && ("onEnable".equals(method.name) || "onDisable".equals(method.name) || "onLoad".equals(method.name) || "onCommand".equals(method.name) || "onTabComplete".equals(method.name))) {
+                        rec.mark(SafetyClassification.PRESERVE, "Bukkit plugin lifecycle/callback method");
                     } else if ((method.access & (Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC)) == 0) {
-                        rec.mark(SafetyClassification.PRESERVE, "Potential override of external API method");
+                        boolean knownBukkitFramework = bukkitListener || bukkitCommand || bukkitPlugin;
+                        if (!knownBukkitFramework) {
+                            rec.mark(SafetyClassification.PRESERVE, "Potential override of external API method");
+                        } else {
+                            rec.mark(SafetyClassification.CAUTION, "Public method on Bukkit framework type (not a known callback)");
+                        }
                     }
                 }
             }
@@ -71,6 +85,32 @@ public final class PreservationRuleGenerator {
                 // already marked caution above
             }
 
+            // Records: preserve component accessors and canonical structure.
+            if ("java/lang/Record".equals(node.superName) || node.recordComponents != null) {
+                analysis.classSymbol().mark(SafetyClassification.CAUTION, "Record type");
+                java.util.Set<String> componentNames = new java.util.HashSet<>();
+                if (node.recordComponents != null) {
+                    for (var c : node.recordComponents) componentNames.add(c.name);
+                }
+                for (MethodNode method : node.methods) {
+                    SymbolRecord rec = analysis.methods().get(method.name + method.desc);
+                    if (rec == null) continue;
+                    if ("<init>".equals(method.name)) rec.mark(SafetyClassification.PRESERVE, "Record constructor");
+                    if (componentNames.contains(method.name) && method.desc.startsWith("()")) {
+                        rec.mark(SafetyClassification.PRESERVE, "Record component accessor");
+                    }
+                    if ("toString".equals(method.name) || "hashCode".equals(method.name) || "equals".equals(method.name)) {
+                        rec.mark(SafetyClassification.PRESERVE, "Record method");
+                    }
+                }
+                for (var field : node.fields) {
+                    SymbolRecord rec = analysis.fields().get(field.name + ":" + field.desc);
+                    if (rec != null && componentNames.contains(field.name)) {
+                        rec.mark(SafetyClassification.PRESERVE, "Record component field");
+                    }
+                }
+            }
+
             // Ensure class has at least a reason when preserved/caution.
             if (analysis.classSymbol().classification() == SafetyClassification.SAFE && hasPreservedMembers(analysis)) {
                 analysis.classSymbol().mark(SafetyClassification.CAUTION, "Contains preserved/caution members");
@@ -86,6 +126,29 @@ public final class PreservationRuleGenerator {
             if (r.classification() != SafetyClassification.SAFE) return true;
         }
         return false;
+    }
+
+    private static boolean hasEventHandlerAnnotation(MethodNode method) {
+        if (method.visibleAnnotations != null) {
+            for (var ann : method.visibleAnnotations) {
+                if ("Lorg/bukkit/event/EventHandler;".equals(ann.desc)) return true;
+            }
+        }
+        if (method.invisibleAnnotations != null) {
+            for (var ann : method.invisibleAnnotations) {
+                if ("Lorg/bukkit/event/EventHandler;".equals(ann.desc)) return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean looksLikeBukkitEventHandler(MethodNode method) {
+        // Conservative fallback: public void method taking a single Bukkit Event parameter.
+        if (!method.desc.startsWith("(L") || !method.desc.endsWith(")V")) return false;
+        org.objectweb.asm.Type[] args = org.objectweb.asm.Type.getArgumentTypes(method.desc);
+        if (args.length != 1) return false;
+        String arg = args[0].getInternalName();
+        return arg.startsWith("org/bukkit/event/") || arg.endsWith("Event");
     }
 
     private static boolean isSpecial(String name) {

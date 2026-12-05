@@ -8,32 +8,44 @@ public final class ReflectionAnalyzer {
             if (analysis.reflectionPatterns().isEmpty()) {
                 continue;
             }
-            // Conservative: reflection in a class makes the class and its members caution/preserve.
+            // Conservative: real reflection patterns make the class caution.
             analysis.classSymbol().mark(SafetyClassification.CAUTION, "Reflection patterns detected in class");
+            boolean hasStrongReflection = false;
             for (String pattern : analysis.reflectionPatterns()) {
                 String reason = "Reflection pattern: " + pattern;
-                analysis.classSymbol().mark(classificationForPattern(pattern), reason);
-                for (SymbolRecord method : analysis.methods().values()) {
-                    method.mark(SafetyClassification.CAUTION, reason);
-                }
-                for (SymbolRecord field : analysis.fields().values()) {
-                    field.mark(SafetyClassification.CAUTION, reason);
+                boolean strong = isStrongReflection(pattern);
+                analysis.classSymbol().mark(strong ? SafetyClassification.CAUTION : SafetyClassification.SAFE, reason);
+                if (strong) {
+                    hasStrongReflection = true;
+                    for (SymbolRecord method : analysis.methods().values()) {
+                        method.mark(SafetyClassification.CAUTION, reason);
+                    }
+                    for (SymbolRecord field : analysis.fields().values()) {
+                        field.mark(SafetyClassification.CAUTION, reason);
+                    }
                 }
             }
-            result.addWarning("Reflection-sensitive code detected in " + analysis.internalName() + " (" + analysis.reflectionPatterns().size() + " pattern(s))");
+            // Keep a warning for visibility, but don't poison members for weak heuristics.
+            if (hasStrongReflection || !analysis.reflectionPatterns().isEmpty()) {
+                result.addWarning("Reflection-sensitive code detected in " + analysis.internalName() + " (" + analysis.reflectionPatterns().size() + " pattern(s))");
+            }
         }
     }
 
-    private static SafetyClassification classificationForPattern(String pattern) {
-        if (pattern == null) return SafetyClassification.CAUTION;
-        if (pattern.startsWith("Class.forName") || pattern.startsWith("Class.getDeclared")
-                || pattern.startsWith("Class.getMethod") || pattern.startsWith("Class.getField")
-                || pattern.startsWith("Method.invoke") || pattern.startsWith("Constructor.newInstance")
+    private static boolean isStrongReflection(String pattern) {
+        if (pattern == null) return false;
+        return pattern.startsWith("Class.forName")
+                || pattern.startsWith("Class.getDeclared")
+                || pattern.startsWith("Class.getMethod")
+                || pattern.startsWith("Class.getField")
+                || pattern.startsWith("Class.getConstructor")
+                || pattern.startsWith("Method.invoke")
+                || pattern.startsWith("Constructor.newInstance")
+                || pattern.startsWith("Field.get")
+                || pattern.startsWith("Field.set")
                 || pattern.startsWith("MethodHandles.Lookup")
-                || pattern.startsWith("invokedynamic")
-                || pattern.startsWith("String class literal:")) {
-            return SafetyClassification.PRESERVE;
-        }
-        return SafetyClassification.CAUTION;
+                || pattern.startsWith("ClassLoader.loadClass")
+                || pattern.startsWith("invokedynamic:")
+                || pattern.contains("defineClass");
     }
 }

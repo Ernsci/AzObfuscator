@@ -89,22 +89,30 @@ public final class MethodScanner {
 
     private static void detectInvokeDynamic(ClassAnalysis analysis, InvokeDynamicInsnNode indy) {
         String bsmOwner = indy.bsm == null ? "" : indy.bsm.getOwner();
-        // Normal Java language bootstraps are not reflection patterns.
-        if ("java/lang/invoke/StringConcatFactory".equals(bsmOwner)) {
-            return;
-        }
-        if ("java/lang/invoke/LambdaMetafactory".equals(bsmOwner)) {
-            return;
-        }
-        // Unknown/bootstrap-based dynamic behavior is conservative.
+        if ("java/lang/invoke/StringConcatFactory".equals(bsmOwner)) return;
+        if ("java/lang/invoke/LambdaMetafactory".equals(bsmOwner)) return;
+        if ("java/lang/runtime/ObjectMethods".equals(bsmOwner)) return;
+        if ("java/lang/runtime/SwitchBootstraps".equals(bsmOwner)) return;
+        if ("java/lang/runtime/ConstantBootstraps".equals(bsmOwner)) return;
         analysis.addReflectionPattern("invokedynamic: " + indy.name + indy.desc + " (bsm=" + bsmOwner + ")");
     }
 
     private static void detectReflectionString(ClassAnalysis analysis, String value) {
         // Heuristic only: string literals that look like class names may be reflection targets.
-        if (value == null) return;
-        if (value.contains(".") && value.matches("[a-zA-Z_$][a-zA-Z0-9_$.]+(\\.[a-zA-Z_$][a-zA-Z0-9_$]*)+")) {
-            // Common class-name literal; record cautiously.
+        if (value == null || !value.contains(".")) return;
+        String lower = value.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".yml") || lower.endsWith(".yaml") || lower.endsWith(".json") || lower.endsWith(".properties")
+                || lower.endsWith(".txt") || lower.endsWith(".xml") || lower.endsWith(".png") || lower.endsWith(".html")) {
+            return;
+        }
+        if (!value.matches("[a-zA-Z_$][a-zA-Z0-9_$.]+(\\.[a-zA-Z_$][a-zA-Z0-9_$]*)+")) return;
+        String[] parts = value.split("\\.");
+        String last = parts[parts.length - 1];
+        boolean knownPrefix = value.startsWith("java.") || value.startsWith("javax.") || value.startsWith("org.bukkit.")
+                || value.startsWith("io.papermc.") || value.startsWith("net.minecraft.") || value.startsWith("com.mojang.")
+                || value.startsWith("net.md_5.");
+        boolean classLike = parts.length >= 3 && !last.isEmpty() && Character.isUpperCase(last.charAt(0));
+        if (knownPrefix || classLike) {
             analysis.addReflectionPattern("String class literal: " + value);
         }
     }

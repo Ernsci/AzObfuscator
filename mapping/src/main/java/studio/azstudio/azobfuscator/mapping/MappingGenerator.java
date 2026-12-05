@@ -36,7 +36,8 @@ public final class MappingGenerator {
 
         if (renameClasses) {
             for (ClassAnalysis ca : classes) {
-                if (ca.classSymbol().classification() != SafetyClassification.SAFE) continue;
+                if (ca.classSymbol().classification() == SafetyClassification.PRESERVE) continue;
+                if (hasStrongReflectionNaming(ca)) continue;
                 String original = ca.internalName();
                 String pkg = packageOf(original);
                 String simple = simpleName(original);
@@ -67,6 +68,15 @@ public final class MappingGenerator {
         }
 
         return registry;
+    }
+
+    private static boolean hasStrongReflectionNaming(ClassAnalysis ca) {
+        for (String p : ca.reflectionPatterns()) {
+            if (p == null) continue;
+            if (p.startsWith("Class.forName") || p.startsWith("ClassLoader.loadClass") || p.startsWith("MethodHandles.Lookup")) return true;
+            if (p.startsWith("String class literal: ") && p.contains(ca.internalName().replace('/', '.'))) return true;
+        }
+        return false;
     }
 
     private void generateMethodMappings(AnalysisResult analysis, List<ClassAnalysis> classes, MappingRegistry registry) {
@@ -171,7 +181,7 @@ public final class MappingGenerator {
                 // inherited method not declared here; safe if owner is plugin class.
                 continue;
             }
-            if (rec.classification() != SafetyClassification.SAFE) return false;
+            if (rec.classification() == SafetyClassification.PRESERVE) return false;
             if ((rec.access() & (org.objectweb.asm.Opcodes.ACC_NATIVE)) != 0) return false;
         }
         return !group.isEmpty();
@@ -199,7 +209,7 @@ public final class MappingGenerator {
             for (FieldNode field : ca.classNode().fields) {
                 SymbolRecord rec = ca.fields().get(field.name + field.desc);
                 if (rec == null) continue;
-                if (rec.classification() != SafetyClassification.SAFE) continue;
+                if (rec.classification() == SafetyClassification.PRESERVE) continue;
                 // Conservative: skip if any super/sub class declares same field name+desc.
                 if (hasRelatedField(analysis, ca.internalName(), field.name, field.desc)) continue;
                 String key = MappingRegistry.fieldKey(ca.internalName(), field.name, field.desc);
