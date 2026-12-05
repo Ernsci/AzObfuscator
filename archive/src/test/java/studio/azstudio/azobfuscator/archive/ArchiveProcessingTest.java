@@ -44,7 +44,10 @@ class ArchiveProcessingTest {
         JarWriter.write(archive, out);
 
         JarArchive written = JarReader.read(out);
-        assertEquals(archive.size(), written.size());
+        long archiveFiles = archive.entries().stream().filter(e -> !e.directory()).count();
+        long writtenFiles = written.entries().stream().filter(e -> !e.directory()).count();
+        assertEquals(archiveFiles, writtenFiles);
+        assertTrue(written.entries().stream().noneMatch(JarEntryData::directory));
         assertArrayEquals(archive.get("plugin.yml").orElseThrow().bytes(), written.get("plugin.yml").orElseThrow().bytes());
         assertArrayEquals(archive.get("config.yml").orElseThrow().bytes(), written.get("config.yml").orElseThrow().bytes());
         assertArrayEquals(archive.get("com/example/simpleplugin/SimplePlugin.class").orElseThrow().bytes(),

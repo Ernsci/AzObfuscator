@@ -20,7 +20,17 @@ import java.util.Set;
 public final class MappingGenerator {
 
     public MappingRegistry generate(AnalysisResult analysis, RenamingOptions options) {
+        return generate(analysis, options, null);
+    }
+
+    public MappingRegistry generate(AnalysisResult analysis, RenamingOptions options, MappingRegistry existing) {
         MappingRegistry registry = new MappingRegistry();
+        if (existing != null) {
+            existing.classes().forEach(registry::mapClass);
+            existing.methods().forEach(registry::mapMethod);
+            existing.fields().forEach(registry::mapField);
+            existing.packages().forEach(registry::mapPackage);
+        }
         if (analysis == null) return registry;
 
         boolean renameClasses = options.enabled() && options.classes();
@@ -39,6 +49,7 @@ public final class MappingGenerator {
                 if (ca.classSymbol().classification() == SafetyClassification.PRESERVE) continue;
                 if (hasStrongReflectionNaming(ca)) continue;
                 String original = ca.internalName();
+                if (registry.classes().containsKey(original)) continue;
                 String pkg = packageOf(original);
                 String simple = simpleName(original);
                 String newPkg = pkg;
@@ -46,6 +57,7 @@ public final class MappingGenerator {
                     newPkg = registry.packages().get(pkg);
                     if (newPkg == null) {
                         newPkg = "az/obf/" + packageNames.next();
+                        while (registry.packages().containsValue(newPkg)) newPkg = "az/obf/" + packageNames.next();
                         registry.mapPackage(pkg, newPkg);
                     }
                 } else if (renamePackages && pkg.isEmpty()) {
@@ -53,7 +65,9 @@ public final class MappingGenerator {
                 }
                 String newSimple = classNames.next();
                 String renamed = newPkg.isEmpty() ? newSimple : newPkg + "/" + newSimple;
-                if (renamed.equals(original)) renamed = renamed + "_0";
+                while (registry.classes().containsValue(renamed) || renamed.equals(original)) {
+                    renamed = (newPkg.isEmpty() ? "" : newPkg + "/") + classNames.next();
+                }
                 registry.mapClass(original, renamed);
             }
         } else if (renamePackages) {
@@ -106,9 +120,10 @@ public final class MappingGenerator {
                 Set<String> group = groups.get(groupId);
                 if (group == null) continue;
                 if (!canRenameMethodGroup(analysis, group)) continue;
-                String newName = methodNames.next();
+                String existingName = registry.methods().get(key);
+                String newName = existingName != null ? existingName : methodNames.next();
                 for (String member : group) {
-                    registry.mapMethod(member, newName);
+                    if (!registry.methods().containsKey(member)) registry.mapMethod(member, newName);
                 }
             }
         }
@@ -205,15 +220,20 @@ public final class MappingGenerator {
 
     private void generateFieldMappings(AnalysisResult analysis, List<ClassAnalysis> classes, MappingRegistry registry) {
         NameFactory fieldNames = new NameFactory("f");
+        // avoid collisions with preloaded mappings
+        java.util.Set<String> usedFieldNames = new java.util.HashSet<>(registry.fields().values());
         for (ClassAnalysis ca : classes) {
             for (FieldNode field : ca.classNode().fields) {
                 SymbolRecord rec = ca.fields().get(field.name + field.desc);
                 if (rec == null) continue;
                 if (rec.classification() == SafetyClassification.PRESERVE) continue;
-                // Conservative: skip if any super/sub class declares same field name+desc.
                 if (hasRelatedField(analysis, ca.internalName(), field.name, field.desc)) continue;
                 String key = MappingRegistry.fieldKey(ca.internalName(), field.name, field.desc);
-                registry.mapField(key, fieldNames.next());
+                if (registry.fields().containsKey(key)) continue;
+                String name = fieldNames.next();
+                while (usedFieldNames.contains(name)) name = fieldNames.next();
+                usedFieldNames.add(name);
+                registry.mapField(key, name);
             }
         }
     }

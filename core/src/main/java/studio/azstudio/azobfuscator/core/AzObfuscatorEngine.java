@@ -67,13 +67,20 @@ public final class AzObfuscatorEngine {
         AnalysisResult analysis = analysisEngine.analyze(archive, dependencyRules(config));
         String platform = resolvePlatform(config, summary, analysis);
 
+        MappingRegistry existing = null;
+        if (config.reporting != null && config.reporting.reuseMappings && config.reporting.mappingFile != null && !config.reporting.mappingFile.isBlank()) {
+            Path mappingPath = Path.of(config.reporting.mappingFile);
+            if (Files.exists(mappingPath)) {
+                existing = studio.azstudio.azobfuscator.mapping.MappingImporter.load(mappingPath);
+            }
+        }
         MappingRegistry mappings = new MappingGenerator().generate(analysis, new RenamingOptions(
                 config.protection.renaming.enabled,
                 config.protection.renaming.classes,
                 config.protection.renaming.methods,
                 config.protection.renaming.fields,
                 config.protection.renaming.packages
-        ));
+        ), existing);
         List<String> mappingErrors = MappingValidator.validate(mappings);
         if (!mappingErrors.isEmpty()) {
             throw new IOException("Mapping validation failed: " + String.join("; ", mappingErrors));

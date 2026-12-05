@@ -34,6 +34,7 @@ public final class JarWriter {
              ZipOutputStream zip = new ZipOutputStream(fileOut)) {
             Set<String> written = new HashSet<>();
             for (JarEntryData entry : archive.entries()) {
+                if (entry.directory()) continue;
                 String name = JarReader.validateEntryName(entry.name());
                 if (!written.add(name)) {
                     throw new IOException("Duplicate JAR entry during write: " + name);
