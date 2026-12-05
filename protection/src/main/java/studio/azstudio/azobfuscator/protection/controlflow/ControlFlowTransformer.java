@@ -39,31 +39,9 @@ public final class ControlFlowTransformer {
         boolean changed = false;
         for (MethodNode method : node.methods) {
             if (!eligible(method)) continue;
-            // Light, verifiable transform: insert opaque predicate dead branch at method start.
-            // if ((System.identityHashCode(Object.class) & 1) == -1) { throw null; }
-            LabelNode dead = new LabelNode();
-            LabelNode cont = new LabelNode();
-            InsnList head = new InsnList();
-            head.add(new LdcInsnNode(org.objectweb.asm.Type.getObjectType("java/lang/Object")));
-            head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "java/lang/System", "identityHashCode", "(Ljava/lang/Object;)I", false));
-            head.add(new InsnNode(Opcodes.ICONST_1));
-            head.add(new InsnNode(Opcodes.IAND));
-            head.add(new InsnNode(Opcodes.ICONST_M1));
-            head.add(new JumpInsnNode(Opcodes.IF_ICMPNE, cont));
-            head.add(dead);
-            head.add(new InsnNode(Opcodes.ACONST_NULL));
-            head.add(new InsnNode(Opcodes.ATHROW));
-            head.add(cont);
-
-            AbstractInsnNode insertBefore = method.instructions.getFirst();
-            while (insertBefore != null && (insertBefore instanceof LabelNode || insertBefore instanceof LineNumberNode || insertBefore instanceof FrameNode)) {
-                insertBefore = insertBefore.getNext();
-            }
-            if (insertBefore == null) continue;
-            method.instructions.insertBefore(insertBefore, head);
-            changed = true;
-            if (options.light) {
-                // one pass only for light mode
+            changed |= injectOpaqueEntry(method);
+            if (!options.light) {
+                changed |= injectBogusSwitch(method);
             }
         }
 
@@ -71,6 +49,62 @@ public final class ControlFlowTransformer {
         ClassWriter writer = new SafeClassWriter(ClassWriter.COMPUTE_FRAMES | ClassWriter.COMPUTE_MAXS);
         node.accept(writer);
         return new JarEntryData(entry.name(), writer.toByteArray(), false, entry.time());
+    }
+
+    private static boolean injectOpaqueEntry(MethodNode method) {
+        LabelNode cont = new LabelNode();
+        InsnList head = new InsnList();
+        // if ((System.identityHashCode(Object.class) & 1) == -1) { throw null; }
+        head.add(new LdcInsnNode(org.objectweb.asm.Type.getObjectType("java/lang/Object")));
+        head.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "java/lang/System", "identityHashCode", "(Ljava/lang/Object;)I", false));
+        head.add(new InsnNode(Opcodes.ICONST_1));
+        head.add(new InsnNode(Opcodes.IAND));
+        head.add(new InsnNode(Opcodes.ICONST_M1));
+        head.add(new JumpInsnNode(Opcodes.IF_ICMPNE, cont));
+        head.add(new InsnNode(Opcodes.ACONST_NULL));
+        head.add(new InsnNode(Opcodes.ATHROW));
+        head.add(cont);
+
+        AbstractInsnNode insertBefore = method.instructions.getFirst();
+        while (insertBefore != null && (insertBefore instanceof LabelNode || insertBefore instanceof LineNumberNode || insertBefore instanceof FrameNode)) {
+            insertBefore = insertBefore.getNext();
+        }
+        if (insertBefore == null) return false;
+        method.instructions.insertBefore(insertBefore, head);
+        return true;
+    }
+
+    private static boolean injectBogusSwitch(MethodNode method) {
+        // Insert opaque branch before first return: if (opaqueTrue) goto real; else dead block.
+        AbstractInsnNode ret = null;
+        for (AbstractInsnNode insn = method.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+            int op = insn.getOpcode();
+            if (op >= Opcodes.IRETURN && op <= Opcodes.RETURN) { ret = insn; break; }
+        }
+        if (ret == null) return false;
+        LabelNode real = new LabelNode();
+        LabelNode dead = new LabelNode();
+        LabelNode dead2 = new LabelNode();
+        InsnList block = new InsnList();
+        block.add(new LdcInsnNode(org.objectweb.asm.Type.getObjectType("java/lang/String")));
+        block.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, "java/lang/Object", "hashCode", "()I", false));
+        block.add(new InsnNode(Opcodes.ICONST_1));
+        block.add(new InsnNode(Opcodes.IAND));
+        block.add(new JumpInsnNode(Opcodes.IFEQ, real));
+        // dead path
+        block.add(dead);
+        block.add(new InsnNode(Opcodes.ICONST_0));
+        block.add(new JumpInsnNode(Opcodes.IFEQ, dead2));
+        block.add(new InsnNode(Opcodes.ACONST_NULL));
+        block.add(new InsnNode(Opcodes.ATHROW));
+        block.add(dead2);
+        block.add(new TypeInsnNode(Opcodes.NEW, "java/lang/RuntimeException"));
+        block.add(new InsnNode(Opcodes.DUP));
+        block.add(new MethodInsnNode(Opcodes.INVOKESPECIAL, "java/lang/RuntimeException", "<init>", "()V", false));
+        block.add(new InsnNode(Opcodes.ATHROW));
+        block.add(real);
+        method.instructions.insertBefore(ret, block);
+        return true;
     }
 
     private static boolean eligible(MethodNode method) {
