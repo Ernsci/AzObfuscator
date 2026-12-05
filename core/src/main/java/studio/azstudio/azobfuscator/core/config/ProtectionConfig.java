@@ -5,6 +5,7 @@ public class ProtectionConfig {
     public StringProtectionConfig strings = new StringProtectionConfig();
     public ConstantProtectionConfig constants = new ConstantProtectionConfig();
     public ControlFlowConfig controlFlow = new ControlFlowConfig();
+    public ReferenceConfig references = new ReferenceConfig();
     public MetadataConfig metadata = new MetadataConfig();
     public IntegrityConfig integrity = new IntegrityConfig();
 
@@ -34,6 +35,11 @@ public class ProtectionConfig {
     public static class ControlFlowConfig {
         public boolean enabled = false;
         public boolean light = true;
+    }
+
+    public static class ReferenceConfig {
+        public boolean enabled = false;
+        public boolean indirection = true;
     }
 
     public static class MetadataConfig {

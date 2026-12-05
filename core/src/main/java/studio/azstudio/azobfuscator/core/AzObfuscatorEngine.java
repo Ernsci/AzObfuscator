@@ -19,6 +19,7 @@ import studio.azstudio.azobfuscator.protection.rename.RenamingTransformer;
 import studio.azstudio.azobfuscator.protection.strings.ValueProtectionTransformer;
 import studio.azstudio.azobfuscator.protection.metadata.MetadataTransformer;
 import studio.azstudio.azobfuscator.protection.controlflow.ControlFlowTransformer;
+import studio.azstudio.azobfuscator.protection.reference.ReferenceTransformer;
 import studio.azstudio.azobfuscator.verification.ArchiveVerifier;
 import studio.azstudio.azobfuscator.verification.VerificationResult;
 
@@ -103,6 +104,12 @@ public final class AzObfuscatorEngine {
                 config.protection.controlFlow == null || config.protection.controlFlow.light
         );
         transformed = new ControlFlowTransformer().apply(transformed, cf);
+
+        ReferenceTransformer.Options ref = new ReferenceTransformer.Options(
+                config.protection.references != null && config.protection.references.enabled,
+                config.protection.references == null || config.protection.references.indirection
+        );
+        transformed = new ReferenceTransformer().apply(transformed, ref);
 
         MetadataTransformer.Options meta = new MetadataTransformer.Options(
                 config.protection.metadata != null && (config.protection.metadata.removeSourceFile || config.protection.metadata.removeLocalVariables || config.protection.metadata.removeLineNumbers || !config.protection.metadata.preserveSignatures || !config.protection.metadata.preserveAnnotations),
