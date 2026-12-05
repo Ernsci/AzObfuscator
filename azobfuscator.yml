@@ -18,5 +18,5 @@ signatures:
 
 reporting:
   enabled: true
-  mappingFile: "az-mappings.map"
-  reportFile: "az-report.json"
+  mapping-file: "az-mappings.map"
+  report-file: "az-report.json"
