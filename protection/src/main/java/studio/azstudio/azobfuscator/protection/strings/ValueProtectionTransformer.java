@@ -103,6 +103,10 @@ public final class ValueProtectionTransformer {
                         method.instructions.remove(ldc);
                         changedStrings = true;
                     }
+                } else if (!skipStrings && insn instanceof InvokeDynamicInsnNode indy && isStringConcat(indy)) {
+                    if (replaceStringConcat(method, indy, node.name, buildKey, random)) {
+                        changedStrings = true;
+                    }
                 } else if (!skipInts) {
                     Integer intVal = readIntConst(insn);
                     if (intVal != null && shouldProtectInt(method, insn, intVal)) {
@@ -390,6 +394,112 @@ public final class ValueProtectionTransformer {
         mn.maxStack = 8;
         mn.maxLocals = caching ? 9 : 7;
         node.methods.add(mn);
+    }
+
+    private static boolean isStringConcat(InvokeDynamicInsnNode indy) {
+        if (indy.bsm == null) return false;
+        if (!"java/lang/invoke/StringConcatFactory".equals(indy.bsm.getOwner())) return false;
+        return "makeConcatWithConstants".equals(indy.name) || "makeConcat".equals(indy.name);
+    }
+
+    private static boolean replaceStringConcat(MethodNode method, InvokeDynamicInsnNode indy, String owner, int buildKey, Random random) {
+        org.objectweb.asm.Type[] argTypes = org.objectweb.asm.Type.getArgumentTypes(indy.desc);
+        String recipe;
+        Object[] bsmArgs = indy.bsmArgs == null ? new Object[0] : indy.bsmArgs;
+        int nextConst = 1;
+        if ("makeConcatWithConstants".equals(indy.name)) {
+            if (bsmArgs.length == 0 || !(bsmArgs[0] instanceof String)) return false;
+            recipe = (String) bsmArgs[0];
+        } else {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < argTypes.length; i++) sb.append('\u0001');
+            recipe = sb.toString();
+            nextConst = 0;
+        }
+
+        int baseLocal = method.maxLocals;
+        int[] locals = new int[argTypes.length];
+        int cursor = baseLocal;
+        for (int i = 0; i < argTypes.length; i++) {
+            locals[i] = cursor;
+            cursor += argTypes[i].getSize();
+        }
+        method.maxLocals = cursor;
+
+        InsnList rep = new InsnList();
+        for (int i = argTypes.length - 1; i >= 0; i--) {
+            rep.add(new VarInsnNode(argTypes[i].getOpcode(Opcodes.ISTORE), locals[i]));
+        }
+
+        rep.add(new TypeInsnNode(Opcodes.NEW, "java/lang/StringBuilder"));
+        rep.add(new InsnNode(Opcodes.DUP));
+        rep.add(new MethodInsnNode(Opcodes.INVOKESPECIAL, "java/lang/StringBuilder", "<init>", "()V", false));
+
+        int argIndex = 0;
+        int constIndex = nextConst;
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < recipe.length(); i++) {
+            char c = recipe.charAt(i);
+            if (c == '\u0001') {
+                flushText(rep, text, owner, buildKey, random);
+                if (argIndex >= argTypes.length) return false;
+                appendArg(rep, argTypes[argIndex], locals[argIndex]);
+                argIndex++;
+            } else if (c == '\u0002') {
+                flushText(rep, text, owner, buildKey, random);
+                if (constIndex >= bsmArgs.length) return false;
+                appendConst(rep, bsmArgs[constIndex++]);
+            } else {
+                text.append(c);
+            }
+        }
+        flushText(rep, text, owner, buildKey, random);
+        if (argIndex != argTypes.length) return false;
+
+        rep.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, "java/lang/StringBuilder", "toString", "()Ljava/lang/String;", false));
+
+        method.instructions.insertBefore(indy, rep);
+        method.instructions.remove(indy);
+        return true;
+    }
+
+    private static void flushText(InsnList rep, StringBuilder text, String owner, int buildKey, Random random) {
+        if (text.length() == 0) return;
+        String original = text.toString();
+        int key = buildKey ^ random.nextInt();
+        rep.add(new LdcInsnNode(encodeString(original, key)));
+        rep.add(intNode(key));
+        rep.add(new MethodInsnNode(Opcodes.INVOKESTATIC, owner, STR_DECODER, STR_DESC, false));
+        rep.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, "java/lang/StringBuilder", "append", "(Ljava/lang/String;)Ljava/lang/StringBuilder;", false));
+        text.setLength(0);
+    }
+
+    private static void appendArg(InsnList rep, org.objectweb.asm.Type type, int local) {
+        rep.add(new VarInsnNode(type.getOpcode(Opcodes.ILOAD), local));
+        String desc;
+        switch (type.getSort()) {
+            case org.objectweb.asm.Type.BOOLEAN, org.objectweb.asm.Type.BYTE, org.objectweb.asm.Type.SHORT, org.objectweb.asm.Type.CHAR, org.objectweb.asm.Type.INT -> desc = "(I)Ljava/lang/StringBuilder;";
+            case org.objectweb.asm.Type.LONG -> desc = "(J)Ljava/lang/StringBuilder;";
+            case org.objectweb.asm.Type.FLOAT -> desc = "(F)Ljava/lang/StringBuilder;";
+            case org.objectweb.asm.Type.DOUBLE -> desc = "(D)Ljava/lang/StringBuilder;";
+            case org.objectweb.asm.Type.ARRAY, org.objectweb.asm.Type.OBJECT -> desc = "(Ljava/lang/Object;)Ljava/lang/StringBuilder;";
+            default -> desc = "(Ljava/lang/Object;)Ljava/lang/StringBuilder;";
+        }
+        rep.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, "java/lang/StringBuilder", "append", desc, false));
+    }
+
+    private static void appendConst(InsnList rep, Object cst) {
+        if (cst instanceof String s) {
+            rep.add(new LdcInsnNode(s));
+            rep.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, "java/lang/StringBuilder", "append", "(Ljava/lang/String;)Ljava/lang/StringBuilder;", false));
+        } else if (cst instanceof Integer || cst instanceof Long || cst instanceof Float || cst instanceof Double) {
+            rep.add(new LdcInsnNode(cst));
+            String desc = cst instanceof Long ? "(J)Ljava/lang/StringBuilder;" : cst instanceof Float ? "(F)Ljava/lang/StringBuilder;" : cst instanceof Double ? "(D)Ljava/lang/StringBuilder;" : "(I)Ljava/lang/StringBuilder;";
+            rep.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, "java/lang/StringBuilder", "append", desc, false));
+        } else {
+            rep.add(new LdcInsnNode(String.valueOf(cst)));
+            rep.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, "java/lang/StringBuilder", "append", "(Ljava/lang/String;)Ljava/lang/StringBuilder;", false));
+        }
     }
 
     private static InsnList keyByteExpr(int i) {

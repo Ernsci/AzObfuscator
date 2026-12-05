@@ -40,7 +40,7 @@ public final class AzObfuscatorEngine {
         ProfileResolver.apply(config);
         JarArchive archive = JarReader.read(inputPath);
         ArchiveSummary summary = ArchiveInspector.inspect(archive);
-        AnalysisResult analysis = analysisEngine.analyze(archive);
+        AnalysisResult analysis = analysisEngine.analyze(archive, dependencyRules(config));
         String platform = resolvePlatform(config, summary, analysis);
         return new ProcessingResult(inputPath, null, platform, summary, summary.signed(),
                 "Analysis completed.", analysis, null);
@@ -63,7 +63,7 @@ public final class AzObfuscatorEngine {
 
         JarArchive archive = JarReader.read(normalizedInput);
         ArchiveSummary summary = ArchiveInspector.inspect(archive);
-        AnalysisResult analysis = analysisEngine.analyze(archive);
+        AnalysisResult analysis = analysisEngine.analyze(archive, dependencyRules(config));
         String platform = resolvePlatform(config, summary, analysis);
 
         MappingRegistry mappings = new MappingGenerator().generate(analysis, new RenamingOptions(
@@ -82,15 +82,18 @@ public final class AzObfuscatorEngine {
 
         Random random = new Random();
         int buildKey = random.nextInt();
+        java.util.List<String> depExcludes = (config.dependencies != null && config.dependencies.exclude != null) ? config.dependencies.exclude : java.util.List.of();
+        java.util.List<String> stringExcludes = merge(config.protection.strings == null ? java.util.List.of() : config.protection.strings.excludePackages, depExcludes);
+        java.util.List<String> constExcludes = merge(config.protection.constants == null ? java.util.List.of() : config.protection.constants.excludePackages, depExcludes);
         ValueProtectionTransformer.Options vp = new ValueProtectionTransformer.Options(
                 config.protection.strings != null && config.protection.strings.enabled,
                 config.protection.strings == null || config.protection.strings.selective,
                 config.protection.strings != null && config.protection.strings.caching,
-                config.protection.strings == null ? java.util.List.of() : config.protection.strings.excludePackages,
+                stringExcludes,
                 config.protection.strings == null ? java.util.List.of() : config.protection.strings.excludeMethods,
                 config.protection.constants != null && config.protection.constants.enabled,
                 config.protection.constants == null || config.protection.constants.integers,
-                config.protection.constants == null ? java.util.List.of() : config.protection.constants.excludePackages,
+                constExcludes,
                 config.protection.constants == null ? java.util.List.of() : config.protection.constants.excludeMethods
         );
         transformed = new ValueProtectionTransformer().apply(transformed, vp, buildKey, random);
@@ -201,6 +204,22 @@ public final class AzObfuscatorEngine {
             case "preserve" -> SignatureMode.PRESERVE;
             default -> throw new IOException("Unsupported signature mode: " + value);
         };
+    }
+
+    private static java.util.List<String> merge(java.util.List<String> a, java.util.List<String> b) {
+        java.util.ArrayList<String> out = new java.util.ArrayList<>();
+        if (a != null) out.addAll(a);
+        if (b != null) out.addAll(b);
+        return out;
+    }
+
+    private static studio.azstudio.azobfuscator.analysis.DependencyRules dependencyRules(AzObfuscatorConfig config) {
+        if (config == null || config.dependencies == null) return studio.azstudio.azobfuscator.analysis.DependencyRules.defaults();
+        return new studio.azstudio.azobfuscator.analysis.DependencyRules(
+                config.dependencies.defaultPolicy,
+                config.dependencies.include,
+                config.dependencies.exclude
+        );
     }
 
     private static void safetyChecks(ArchiveSummary input, JarArchive output, MappingRegistry mappings, AzObfuscatorConfig config) throws IOException {

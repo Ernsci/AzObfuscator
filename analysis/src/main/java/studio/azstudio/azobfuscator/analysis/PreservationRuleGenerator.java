@@ -8,8 +8,27 @@ public final class PreservationRuleGenerator {
     private PreservationRuleGenerator() {}
 
     public static void apply(AnalysisResult result) {
+        apply(result, DependencyRules.defaults());
+    }
+
+    public static void apply(AnalysisResult result, DependencyRules rules) {
         for (ClassAnalysis analysis : result.classes().values()) {
             ClassNode node = analysis.classNode();
+
+            if (rules != null && rules.isExcluded(node.name)) {
+                analysis.classSymbol().mark(SafetyClassification.PRESERVE, "Excluded by dependency rules");
+                for (MethodNode method : node.methods) {
+                    SymbolRecord rec = analysis.methods().get(method.name + method.desc);
+                    if (rec != null) rec.mark(SafetyClassification.PRESERVE, "Excluded by dependency rules");
+                }
+                for (var field : node.fields) {
+                    SymbolRecord rec = analysis.fields().get(field.name + ":" + field.desc);
+                    if (rec != null) rec.mark(SafetyClassification.PRESERVE, "Excluded by dependency rules");
+                }
+                continue;
+            }
+            // include is an explicit ownership hint; no extra action needed for included classes.
+            // defaultPolicy "preserve" keeps external API/reflection handling conservative (already enforced above).
 
             // Unknown / no metadata => conservative default
             if ("unknown".equals(result.detectedPlatform())) {

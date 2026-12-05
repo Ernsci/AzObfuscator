@@ -15,10 +15,14 @@ public final class AnalysisEngine {
     }
 
     public AnalysisResult analyze(JarArchive archive) {
+        return analyze(archive, DependencyRules.defaults());
+    }
+
+    public AnalysisResult analyze(JarArchive archive, DependencyRules rules) {
         AnalysisResult result = ClassAnalyzer.analyze(archive);
         HierarchyAnalyzer.analyze(result);
         Map<String, Set<String>> callGraph = CallGraphAnalyzer.analyze(result);
-        // Call graph is computed for Phase 2 analysis and future phases.
+        // Call graph is computed for analysis and future phases.
         if (callGraph.isEmpty()) {
             // no-op: empty graph is valid for empty/non-code archives
         }
@@ -27,7 +31,7 @@ public final class AnalysisEngine {
         DependencyAnalyzer.analyze(result);
         PlatformDetector.detect(archive, result);
         FrameworkAnalyzer.analyze(archive, result);
-        PreservationRuleGenerator.apply(result);
+        PreservationRuleGenerator.apply(result, rules == null ? DependencyRules.defaults() : rules);
         return result;
     }
 }
