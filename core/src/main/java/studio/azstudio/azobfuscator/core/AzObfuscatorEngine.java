@@ -221,11 +221,16 @@ public final class AzObfuscatorEngine {
     }
 
     private static studio.azstudio.azobfuscator.analysis.DependencyRules dependencyRules(AzObfuscatorConfig config) {
-        if (config == null || config.dependencies == null) return studio.azstudio.azobfuscator.analysis.DependencyRules.defaults();
+        if (config == null) return studio.azstudio.azobfuscator.analysis.DependencyRules.defaults();
+        var dep = config.dependencies;
+        var keep = config.protection == null ? null : config.protection.keep;
         return new studio.azstudio.azobfuscator.analysis.DependencyRules(
-                config.dependencies.defaultPolicy,
-                config.dependencies.include,
-                config.dependencies.exclude
+                dep == null ? "preserve" : dep.defaultPolicy,
+                dep == null ? java.util.List.of() : dep.include,
+                dep == null ? java.util.List.of() : dep.exclude,
+                keep == null ? java.util.List.of() : keep.classes,
+                keep == null ? java.util.List.of() : keep.methods,
+                keep == null ? java.util.List.of() : keep.annotations
         );
     }
 

@@ -27,6 +27,27 @@ public final class PreservationRuleGenerator {
                 }
                 continue;
             }
+            if (rules != null && rules.keepClass(node.name)) {
+                analysis.classSymbol().mark(SafetyClassification.PRESERVE, "Kept by user rule");
+            }
+            if (rules != null) {
+                for (MethodNode method : node.methods) {
+                    if (rules.keepMethod(node.name, method.name, method.desc)) {
+                        SymbolRecord rec = analysis.methods().get(method.name + method.desc);
+                        if (rec != null) rec.mark(SafetyClassification.PRESERVE, "Kept by user rule");
+                    }
+                }
+                // annotation keep
+                for (MethodNode method : node.methods) {
+                    if (hasKeptAnnotation(method, rules)) {
+                        SymbolRecord rec = analysis.methods().get(method.name + method.desc);
+                        if (rec != null) rec.mark(SafetyClassification.PRESERVE, "Kept by annotation rule");
+                    }
+                }
+                if (hasKeptAnnotation(node, rules)) {
+                    analysis.classSymbol().mark(SafetyClassification.PRESERVE, "Kept by annotation rule");
+                }
+            }
             // include is an explicit ownership hint; no extra action needed for included classes.
             // defaultPolicy "preserve" keeps external API/reflection handling conservative (already enforced above).
 
@@ -125,6 +146,17 @@ public final class PreservationRuleGenerator {
         for (SymbolRecord r : analysis.fields().values()) {
             if (r.classification() != SafetyClassification.SAFE) return true;
         }
+        return false;
+    }
+
+    private static boolean hasKeptAnnotation(MethodNode method, DependencyRules rules) {
+        if (method.visibleAnnotations != null) for (var a : method.visibleAnnotations) if (rules.keepAnnotation(a.desc.replace('/', '.').replace("L","").replace(";",""))) return true;
+        if (method.invisibleAnnotations != null) for (var a : method.invisibleAnnotations) if (rules.keepAnnotation(a.desc.replace('/', '.').replace("L","").replace(";",""))) return true;
+        return false;
+    }
+    private static boolean hasKeptAnnotation(ClassNode node, DependencyRules rules) {
+        if (node.visibleAnnotations != null) for (var a : node.visibleAnnotations) if (rules.keepAnnotation(a.desc.replace('/', '.').replace("L","").replace(";",""))) return true;
+        if (node.invisibleAnnotations != null) for (var a : node.invisibleAnnotations) if (rules.keepAnnotation(a.desc.replace('/', '.').replace("L","").replace(";",""))) return true;
         return false;
     }
 

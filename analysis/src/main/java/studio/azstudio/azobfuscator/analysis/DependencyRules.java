@@ -2,10 +2,24 @@ package studio.azstudio.azobfuscator.analysis;
 
 import java.util.List;
 
-public record DependencyRules(String defaultPolicy, List<String> include, List<String> exclude) {
+public record DependencyRules(String defaultPolicy, List<String> include, List<String> exclude,
+                               List<String> keepClasses, List<String> keepMethods, List<String> keepAnnotations) {
 
     public static DependencyRules defaults() {
-        return new DependencyRules("preserve", List.of(), List.of());
+        return new DependencyRules("preserve", List.of(), List.of(), List.of(), List.of(), List.of());
+    }
+
+    public boolean keepClass(String internalName) { return matchesAny(internalName.replace('/', '.'), keepClasses); }
+    public boolean keepMethod(String owner, String name, String desc) {
+        String dotted = owner.replace('/', '.');
+        String full = dotted + "." + name;
+        String fullDesc = full + desc;
+        if (matchesAny(full, keepMethods) || matchesAny(fullDesc, keepMethods) || matchesAny(name, keepMethods)) return true;
+        return false;
+    }
+    public boolean keepAnnotation(String annotationInternalName) {
+        if (annotationInternalName == null) return false;
+        return matchesAny(annotationInternalName.replace('/', '.'), keepAnnotations);
     }
 
     public boolean isExcluded(String internalName) {

@@ -6,6 +6,7 @@ public class ProtectionConfig {
     public ConstantProtectionConfig constants = new ConstantProtectionConfig();
     public ControlFlowConfig controlFlow = new ControlFlowConfig();
     public ReferenceConfig references = new ReferenceConfig();
+    public KeepConfig keep = new KeepConfig();
     public MetadataConfig metadata = new MetadataConfig();
     public IntegrityConfig integrity = new IntegrityConfig();
 
@@ -40,6 +41,12 @@ public class ProtectionConfig {
     public static class ReferenceConfig {
         public boolean enabled = false;
         public boolean indirection = true;
+    }
+
+    public static class KeepConfig {
+        public java.util.List<String> classes = new java.util.ArrayList<>();
+        public java.util.List<String> methods = new java.util.ArrayList<>();
+        public java.util.List<String> annotations = new java.util.ArrayList<>();
     }
 
     public static class MetadataConfig {
