@@ -1,0 +1,13 @@
+name: SimplePlugin
+version: 1.0.0
+main: com.example.simpleplugin.SimplePlugin
+api-version: '1.21'
+commands:
+  simple:
+    description: Simple test command
+    usage: /simple
+    permission: simpleplugin.use
+permissions:
+  simpleplugin.use:
+    description: Allows using /simple
+    default: true

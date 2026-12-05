@@ -1,0 +1,284 @@
+package studio.azstudio.azobfuscator.mapping;
+
+import studio.azstudio.azobfuscator.analysis.AnalysisResult;
+import studio.azstudio.azobfuscator.analysis.ClassAnalysis;
+import studio.azstudio.azobfuscator.analysis.HierarchyAnalyzer;
+import studio.azstudio.azobfuscator.analysis.SafetyClassification;
+import studio.azstudio.azobfuscator.analysis.SymbolRecord;
+import org.objectweb.asm.tree.FieldNode;
+import org.objectweb.asm.tree.MethodNode;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+public final class MappingGenerator {
+
+    public MappingRegistry generate(AnalysisResult analysis, RenamingOptions options) {
+        MappingRegistry registry = new MappingRegistry();
+        if (analysis == null) return registry;
+
+        boolean renameClasses = options.enabled() && options.classes();
+        boolean renamePackages = options.enabled() && options.packages();
+        boolean renameMethods = options.enabled() && options.methods();
+        boolean renameFields = options.enabled() && options.fields();
+
+        List<ClassAnalysis> classes = new ArrayList<>(analysis.classes().values());
+        classes.sort(Comparator.comparing(ClassAnalysis::internalName));
+
+        NameFactory classNames = new NameFactory("c");
+        NameFactory packageNames = new NameFactory("p");
+
+        if (renameClasses) {
+            for (ClassAnalysis ca : classes) {
+                if (ca.classSymbol().classification() != SafetyClassification.SAFE) continue;
+                String original = ca.internalName();
+                String pkg = packageOf(original);
+                String simple = simpleName(original);
+                String newPkg = pkg;
+                if (renamePackages && !pkg.isEmpty()) {
+                    newPkg = registry.packages().get(pkg);
+                    if (newPkg == null) {
+                        newPkg = "az/obf/" + packageNames.next();
+                        registry.mapPackage(pkg, newPkg);
+                    }
+                } else if (renamePackages && pkg.isEmpty()) {
+                    newPkg = "";
+                }
+                String newSimple = classNames.next();
+                String renamed = newPkg.isEmpty() ? newSimple : newPkg + "/" + newSimple;
+                if (renamed.equals(original)) renamed = renamed + "_0";
+                registry.mapClass(original, renamed);
+            }
+        } else if (renamePackages) {
+            // package-only renaming not supported in this minimal Phase 3 pass; keep conservative.
+        }
+
+        if (renameMethods) {
+            generateMethodMappings(analysis, classes, registry);
+        }
+        if (renameFields) {
+            generateFieldMappings(analysis, classes, registry);
+        }
+
+        return registry;
+    }
+
+    private void generateMethodMappings(AnalysisResult analysis, List<ClassAnalysis> classes, MappingRegistry registry) {
+        Map<String, Set<String>> groups = new LinkedHashMap<>();
+        Map<String, String> ownerToGroup = new HashMap<>();
+
+        for (ClassAnalysis ca : classes) {
+            for (MethodNode method : ca.classNode().methods) {
+                String key = MappingRegistry.methodKey(ca.internalName(), method.name, method.desc);
+                if (ownerToGroup.containsKey(key)) continue;
+                Set<String> group = collectMethodGroup(analysis, ca.internalName(), method.name, method.desc);
+                String groupId = "mgrp:" + ca.internalName() + "." + method.name + method.desc;
+                for (String member : group) {
+                    ownerToGroup.put(member, groupId);
+                }
+                groups.put(groupId, group);
+            }
+        }
+
+        NameFactory methodNames = new NameFactory("m");
+        Set<String> usedGroupIds = new HashSet<>();
+        for (ClassAnalysis ca : classes) {
+            for (MethodNode method : ca.classNode().methods) {
+                String key = MappingRegistry.methodKey(ca.internalName(), method.name, method.desc);
+                String groupId = ownerToGroup.get(key);
+                if (groupId == null || !usedGroupIds.add(groupId)) continue;
+                Set<String> group = groups.get(groupId);
+                if (group == null) continue;
+                if (!canRenameMethodGroup(analysis, group)) continue;
+                String newName = methodNames.next();
+                for (String member : group) {
+                    registry.mapMethod(member, newName);
+                }
+            }
+        }
+    }
+
+    private Set<String> collectMethodGroup(AnalysisResult analysis, String owner, String name, String desc) {
+        Set<String> group = new HashSet<>();
+        collectUpAndDown(analysis, owner, name, desc, group, new HashSet<>());
+        return group;
+    }
+
+    private void collectUpAndDown(AnalysisResult analysis, String owner, String name, String desc, Set<String> group, Set<String> visitedTypes) {
+        String key = MappingRegistry.methodKey(owner, name, desc);
+        boolean external = !analysis.isPluginClass(owner);
+        boolean includeOwner = !external || (isJdkOwner(owner) && isKnownJdkObjectMethod(name, desc)) || (!isJdkOwner(owner));
+        // For unknown JDK methods (e.g. Object.greet) don't include the external owner in group.
+        if (external && isJdkOwner(owner) && !isKnownJdkObjectMethod(name, desc)) {
+            includeOwner = false;
+        }
+        if (includeOwner) {
+            group.add(key);
+        }
+        if (!visitedTypes.add(owner)) return;
+
+        ClassAnalysis ca = analysis.getClass(owner);
+        if (ca != null) {
+            org.objectweb.asm.tree.ClassNode node = ca.classNode();
+            if (node.superName != null) {
+                collectUpAndDown(analysis, node.superName, name, desc, group, visitedTypes);
+            }
+            if (node.interfaces != null) {
+                for (String itf : node.interfaces) {
+                    collectUpAndDown(analysis, itf, name, desc, group, visitedTypes);
+                }
+            }
+        } else if (external && !isJdkOwner(owner)) {
+            // Non-JDK external type in hierarchy: keep conservative by leaving it in group (blocks rename).
+            group.add(key);
+            return;
+        }
+
+        // downwards: all descendants that declare or could inherit this method signature
+        for (String child : HierarchyAnalyzer.descendants(analysis, owner)) {
+            ClassAnalysis childAnalysis = analysis.getClass(child);
+            if (childAnalysis == null) continue;
+            group.add(MappingRegistry.methodKey(child, name, desc));
+            collectUpAndDown(analysis, child, name, desc, group, visitedTypes);
+        }
+    }
+
+    private boolean canRenameMethodGroup(AnalysisResult analysis, Set<String> group) {
+        for (String member : group) {
+            String[] parts = splitMethodKey(member);
+            String owner = parts[0];
+            String name = parts[1];
+            String desc = parts[2];
+            if (isSpecialName(name)) return false;
+            ClassAnalysis ca = analysis.getClass(owner);
+            if (ca == null) {
+                // external owner in hierarchy: conservative by default.
+                if (isJdkOwner(owner)) {
+                    if (isKnownJdkObjectMethod(name, desc)) return false;
+                    // JDK methods we don't recognize are still risky to rename as overrides.
+                    return false;
+                }
+                return false;
+            }
+            SymbolRecord rec = ca.methods().get(name + desc);
+            if (rec == null) {
+                // inherited method not declared here; safe if owner is plugin class.
+                continue;
+            }
+            if (rec.classification() != SafetyClassification.SAFE) return false;
+            if ((rec.access() & (org.objectweb.asm.Opcodes.ACC_NATIVE)) != 0) return false;
+        }
+        return !group.isEmpty();
+    }
+
+    private static boolean isJdkOwner(String owner) {
+        return owner.startsWith("java/") || owner.startsWith("javax/") || owner.startsWith("jdk/") || owner.startsWith("sun/") || owner.startsWith("com/sun/");
+    }
+
+    private static boolean isKnownJdkObjectMethod(String name, String desc) {
+        return ("equals".equals(name) && "(Ljava/lang/Object;)Z".equals(desc))
+                || ("hashCode".equals(name) && "()I".equals(desc))
+                || ("toString".equals(name) && "()Ljava/lang/String;".equals(desc))
+                || ("clone".equals(name) && "()Ljava/lang/Object;".equals(desc))
+                || ("finalize".equals(name) && "()V".equals(desc))
+                || ("getClass".equals(name) && "()Ljava/lang/Class;".equals(desc))
+                || ("wait".equals(name))
+                || ("notify".equals(name))
+                || ("notifyAll".equals(name));
+    }
+
+    private void generateFieldMappings(AnalysisResult analysis, List<ClassAnalysis> classes, MappingRegistry registry) {
+        NameFactory fieldNames = new NameFactory("f");
+        for (ClassAnalysis ca : classes) {
+            for (FieldNode field : ca.classNode().fields) {
+                SymbolRecord rec = ca.fields().get(field.name + field.desc);
+                if (rec == null) continue;
+                if (rec.classification() != SafetyClassification.SAFE) continue;
+                // Conservative: skip if any super/sub class declares same field name+desc.
+                if (hasRelatedField(analysis, ca.internalName(), field.name, field.desc)) continue;
+                String key = MappingRegistry.fieldKey(ca.internalName(), field.name, field.desc);
+                registry.mapField(key, fieldNames.next());
+            }
+        }
+    }
+
+    private boolean hasRelatedField(AnalysisResult analysis, String owner, String name, String desc) {
+        // check supers
+        ClassAnalysis ca = analysis.getClass(owner);
+        if (ca != null) {
+            org.objectweb.asm.tree.ClassNode node = ca.classNode();
+            if (node.superName != null && declaresField(analysis, node.superName, name, desc)) return true;
+            if (node.interfaces != null) {
+                for (String itf : node.interfaces) if (declaresField(analysis, itf, name, desc)) return true;
+            }
+        }
+        for (String child : HierarchyAnalyzer.descendants(analysis, owner)) {
+            if (declaresField(analysis, child, name, desc)) return true;
+        }
+        // also if super is external non-JDK, be conservative
+        if (ca != null && ca.classNode().superName != null && !analysis.isPluginClass(ca.classNode().superName)) {
+            String superName = ca.classNode().superName;
+            if (!(superName.startsWith("java/") || superName.startsWith("javax/") || superName.startsWith("jdk/"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean declaresField(AnalysisResult analysis, String owner, String name, String desc) {
+        ClassAnalysis ca = analysis.getClass(owner);
+        if (ca == null) return false;
+        return ca.fields().containsKey(name + desc);
+    }
+
+    private static String[] splitMethodKey(String key) {
+        int dot = key.indexOf('.');
+        String owner = key.substring(0, dot);
+        String rest = key.substring(dot + 1);
+        int paren = rest.indexOf('(');
+        String name = rest.substring(0, paren);
+        String desc = rest.substring(paren);
+        return new String[]{owner, name, desc};
+    }
+
+    private static boolean isSpecialName(String name) {
+        return "<init>".equals(name) || "<clinit>".equals(name);
+    }
+
+    private static String packageOf(String internalName) {
+        int idx = internalName.lastIndexOf('/');
+        return idx < 0 ? "" : internalName.substring(0, idx);
+    }
+
+    private static String simpleName(String internalName) {
+        int idx = internalName.lastIndexOf('/');
+        return idx < 0 ? internalName : internalName.substring(idx + 1);
+    }
+
+    private static final class NameFactory {
+        private final String prefix;
+        private int n = 0;
+        NameFactory(String prefix) { this.prefix = prefix; }
+        String next() {
+            // simple deterministic alphabetic-ish name
+            String s = toName(n++);
+            return prefix + s;
+        }
+        private static String toName(int n) {
+            String chars = "abcdefghijklmnopqrstuvwxyz";
+            StringBuilder sb = new StringBuilder();
+            int v = n;
+            do {
+                sb.append(chars.charAt(v % 26));
+                v = v / 26 - 1;
+            } while (v >= 0);
+            return sb.reverse().toString();
+        }
+    }
+}

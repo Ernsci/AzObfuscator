@@ -1,0 +1,7 @@
+.gradle/
+build/
+dist/
+.idea/
+*.iml
+.DS_Store
+AGENTS.md

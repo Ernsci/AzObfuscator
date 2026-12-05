@@ -1,0 +1,13 @@
+name: ReflectionPlugin
+version: 1.0.0
+main: com.example.reflectionplugin.ReflectionPlugin
+api-version: '1.21'
+commands:
+  refl:
+    description: Reflection test command
+    usage: /refl
+    permission: reflectionplugin.use
+permissions:
+  reflectionplugin.use:
+    description: Allows /refl
+    default: op

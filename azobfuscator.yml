@@ -1,0 +1,22 @@
+project:
+  name: "ExamplePlugin"
+  version: "1.0.0"
+
+input:
+  path: "input.jar"
+
+output:
+  path: "input-protected.jar"
+  overwrite: false
+
+profile:
+  platform: "auto"
+  protection: "balanced"
+
+signatures:
+  mode: "remove"
+
+reporting:
+  enabled: true
+  mappingFile: "az-mappings.map"
+  reportFile: "az-report.json"

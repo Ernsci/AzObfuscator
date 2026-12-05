@@ -1,0 +1,225 @@
+package studio.azstudio.azobfuscator.core;
+
+import studio.azstudio.azobfuscator.analysis.AnalysisEngine;
+import studio.azstudio.azobfuscator.analysis.AnalysisResult;
+import studio.azstudio.azobfuscator.archive.ArchiveInspector;
+import studio.azstudio.azobfuscator.archive.ArchiveSummary;
+import studio.azstudio.azobfuscator.archive.JarArchive;
+import studio.azstudio.azobfuscator.archive.JarReader;
+import studio.azstudio.azobfuscator.archive.JarWriter;
+import studio.azstudio.azobfuscator.archive.SignatureHandler;
+import studio.azstudio.azobfuscator.archive.SignatureMode;
+import studio.azstudio.azobfuscator.core.config.AzObfuscatorConfig;
+import studio.azstudio.azobfuscator.mapping.MappingExporter;
+import studio.azstudio.azobfuscator.mapping.MappingGenerator;
+import studio.azstudio.azobfuscator.mapping.MappingRegistry;
+import studio.azstudio.azobfuscator.mapping.MappingValidator;
+import studio.azstudio.azobfuscator.mapping.RenamingOptions;
+import studio.azstudio.azobfuscator.protection.rename.RenamingTransformer;
+import studio.azstudio.azobfuscator.protection.strings.ValueProtectionTransformer;
+import studio.azstudio.azobfuscator.protection.metadata.MetadataTransformer;
+import studio.azstudio.azobfuscator.protection.controlflow.ControlFlowTransformer;
+import studio.azstudio.azobfuscator.verification.ArchiveVerifier;
+import studio.azstudio.azobfuscator.verification.VerificationResult;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Random;
+
+public final class AzObfuscatorEngine {
+
+    private final AnalysisEngine analysisEngine = new AnalysisEngine();
+
+    public ProcessingResult analyze(Path inputPath, AzObfuscatorConfig config) throws IOException {
+        Objects.requireNonNull(inputPath, "inputPath");
+        Objects.requireNonNull(config, "config");
+        ProfileResolver.apply(config);
+        JarArchive archive = JarReader.read(inputPath);
+        ArchiveSummary summary = ArchiveInspector.inspect(archive);
+        AnalysisResult analysis = analysisEngine.analyze(archive);
+        String platform = resolvePlatform(config, summary, analysis);
+        return new ProcessingResult(inputPath, null, platform, summary, summary.signed(),
+                "Analysis completed.", analysis, null);
+    }
+
+    public ProcessingResult protect(Path inputPath, Path outputPath, AzObfuscatorConfig config) throws IOException {
+        Objects.requireNonNull(inputPath, "inputPath");
+        Objects.requireNonNull(outputPath, "outputPath");
+        Objects.requireNonNull(config, "config");
+        ProfileResolver.apply(config);
+
+        Path normalizedInput = inputPath.toAbsolutePath().normalize();
+        Path normalizedOutput = outputPath.toAbsolutePath().normalize();
+        if (normalizedInput.equals(normalizedOutput)) {
+            throw new IOException("Output JAR must be different from input JAR");
+        }
+        if (Files.exists(normalizedOutput) && !config.output.overwrite) {
+            throw new IOException("Output file already exists: " + normalizedOutput + " (set output.overwrite=true or choose a different output)");
+        }
+
+        JarArchive archive = JarReader.read(normalizedInput);
+        ArchiveSummary summary = ArchiveInspector.inspect(archive);
+        AnalysisResult analysis = analysisEngine.analyze(archive);
+        String platform = resolvePlatform(config, summary, analysis);
+
+        MappingRegistry mappings = new MappingGenerator().generate(analysis, new RenamingOptions(
+                config.protection.renaming.enabled,
+                config.protection.renaming.classes,
+                config.protection.renaming.methods,
+                config.protection.renaming.fields,
+                config.protection.renaming.packages
+        ));
+        List<String> mappingErrors = MappingValidator.validate(mappings);
+        if (!mappingErrors.isEmpty()) {
+            throw new IOException("Mapping validation failed: " + String.join("; ", mappingErrors));
+        }
+
+        JarArchive transformed = mappings.isEmpty() ? archive : new RenamingTransformer().apply(archive, mappings);
+
+        Random random = new Random();
+        int buildKey = random.nextInt();
+        ValueProtectionTransformer.Options vp = new ValueProtectionTransformer.Options(
+                config.protection.strings != null && config.protection.strings.enabled,
+                config.protection.strings == null || config.protection.strings.selective,
+                config.protection.strings != null && config.protection.strings.caching,
+                config.protection.strings == null ? java.util.List.of() : config.protection.strings.excludePackages,
+                config.protection.strings == null ? java.util.List.of() : config.protection.strings.excludeMethods,
+                config.protection.constants != null && config.protection.constants.enabled,
+                config.protection.constants == null || config.protection.constants.integers,
+                config.protection.constants == null ? java.util.List.of() : config.protection.constants.excludePackages,
+                config.protection.constants == null ? java.util.List.of() : config.protection.constants.excludeMethods
+        );
+        transformed = new ValueProtectionTransformer().apply(transformed, vp, buildKey, random);
+
+        ControlFlowTransformer.Options cf = new ControlFlowTransformer.Options(
+                config.protection.controlFlow != null && config.protection.controlFlow.enabled,
+                config.protection.controlFlow == null || config.protection.controlFlow.light
+        );
+        transformed = new ControlFlowTransformer().apply(transformed, cf);
+
+        MetadataTransformer.Options meta = new MetadataTransformer.Options(
+                config.protection.metadata != null && (config.protection.metadata.removeSourceFile || config.protection.metadata.removeLocalVariables || config.protection.metadata.removeLineNumbers || !config.protection.metadata.preserveSignatures || !config.protection.metadata.preserveAnnotations),
+                config.protection.metadata != null && config.protection.metadata.removeSourceFile,
+                config.protection.metadata != null && config.protection.metadata.removeLocalVariables,
+                config.protection.metadata != null && config.protection.metadata.removeLineNumbers,
+                config.protection.metadata == null || config.protection.metadata.preserveAnnotations,
+                config.protection.metadata == null || config.protection.metadata.preserveSignatures
+        );
+        transformed = new MetadataTransformer().apply(transformed, meta);
+
+        SignatureMode signatureMode = parseSignatureMode(config.signatures.mode);
+        JarArchive outputArchive = SignatureHandler.apply(transformed, signatureMode);
+
+        safetyChecks(summary, outputArchive, mappings, config);
+
+        Path parent = normalizedOutput.getParent();
+        if (parent != null) {
+            Files.createDirectories(parent);
+        }
+        Path temp = Files.createTempFile(parent == null ? Path.of(".") : parent,
+                normalizedOutput.getFileName().toString(), ".tmp");
+        try {
+            JarWriter.write(outputArchive, temp);
+            VerificationResult verification = ArchiveVerifier.verify(temp);
+            if (!verification.success()) {
+                throw new IOException("Output verification failed: " + String.join("; ", verification.errors()));
+            }
+            move(temp, normalizedOutput);
+        } catch (Exception e) {
+            Files.deleteIfExists(temp);
+            if (e instanceof IOException io) {
+                throw io;
+            }
+            throw new IOException("Failed to protect JAR: " + e.getMessage(), e);
+        }
+
+        Path mappingPath = null;
+        if (config.reporting.enabled && config.reporting.mappingFile != null && !config.reporting.mappingFile.isBlank()) {
+            mappingPath = resolveRelative(normalizedOutput, config.reporting.mappingFile);
+            MappingExporter.export(mappings, mappingPath);
+        }
+
+        String buildId = (config.protection.integrity != null && config.protection.integrity.buildId != null && !config.protection.integrity.buildId.isBlank())
+                ? config.protection.integrity.buildId
+                : Integer.toHexString(buildKey);
+        if (config.reporting.enabled && config.reporting.reportFile != null && !config.reporting.reportFile.isBlank()) {
+            Path reportPath = resolveRelative(normalizedOutput, config.reporting.reportFile);
+            ReportWriter.writeReport(ReportWriter.buildReport(new ProcessingResult(normalizedInput, normalizedOutput, platform, summary, summary.signed(), "Protection completed.", analysis, mappings), outputArchive, buildId), reportPath);
+        }
+        if (config.protection.integrity != null && config.protection.integrity.enabled && config.protection.integrity.manifest) {
+            Path manifestPath = resolveRelative(normalizedOutput, "az-integrity.json");
+            ReportWriter.writeIntegrityManifest(outputArchive, manifestPath, buildId);
+        }
+
+        boolean valueProtection = (config.protection.strings != null && config.protection.strings.enabled)
+                || (config.protection.constants != null && config.protection.constants.enabled && config.protection.constants.integers);
+        boolean metadataCleaned = config.protection.metadata != null && (config.protection.metadata.removeSourceFile || config.protection.metadata.removeLocalVariables || config.protection.metadata.removeLineNumbers);
+        String message;
+        if (!mappings.isEmpty() && valueProtection) {
+            message = "Protection completed (symbol renaming and value protection applied).";
+        } else if (!mappings.isEmpty()) {
+            message = "Protection completed (symbol renaming applied).";
+        } else if (valueProtection) {
+            message = "Protection completed (value protection applied).";
+        } else if (metadataCleaned) {
+            message = "Protection completed (metadata cleanup applied).";
+        } else {
+            message = "Protection completed (no eligible protection transformations applied).";
+        }
+        return new ProcessingResult(normalizedInput, normalizedOutput, platform, summary, summary.signed(),
+                message, analysis, mappings);
+    }
+
+    private static Path resolveRelative(Path output, String configured) {
+        Path p = Path.of(configured);
+        if (p.isAbsolute()) return p.normalize();
+        Path parent = output.toAbsolutePath().getParent();
+        return (parent == null ? p : parent.resolve(p)).normalize();
+    }
+
+    private static String resolvePlatform(AzObfuscatorConfig config, ArchiveSummary summary, AnalysisResult analysis) {
+        String configured = config.profile.platform;
+        if (configured != null && !configured.isBlank() && !"auto".equalsIgnoreCase(configured)) {
+            return configured.toLowerCase(Locale.ROOT);
+        }
+        if (analysis != null && analysis.detectedPlatform() != null && !"unknown".equals(analysis.detectedPlatform())) {
+            return analysis.detectedPlatform();
+        }
+        return ArchiveInspector.detectPlatform(summary);
+    }
+
+    private static SignatureMode parseSignatureMode(String value) throws IOException {
+        if (value == null) {
+            return SignatureMode.REMOVE;
+        }
+        return switch (value.toLowerCase(Locale.ROOT)) {
+            case "remove" -> SignatureMode.REMOVE;
+            case "preserve" -> SignatureMode.PRESERVE;
+            default -> throw new IOException("Unsupported signature mode: " + value);
+        };
+    }
+
+    private static void safetyChecks(ArchiveSummary input, JarArchive output, MappingRegistry mappings, AzObfuscatorConfig config) throws IOException {
+        if (config.compatibility != null && config.compatibility.preserveMainClass && input.mainClass() != null && !input.mainClass().isBlank()) {
+            String main = input.mainClass().trim();
+            String mapped = mappings == null ? main : mappings.mapClassName(main.replace('.', '/')).replace('/', '.');
+            String mainPath = mapped.replace('.', '/') + ".class";
+            boolean found = output.entries().stream().anyMatch(e -> !e.directory() && e.name().equals(mainPath));
+            if (!found) {
+                throw new IOException("Safety check failed: main class missing from output: " + mapped);
+            }
+        }
+    }
+
+    private static void move(Path temp, Path output) throws IOException {
+        try {
+            Files.move(temp, output, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+            Files.move(temp, output, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+}
