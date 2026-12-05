@@ -16,8 +16,19 @@ public final class ClassAnalyzer {
 
     public static AnalysisResult analyze(JarArchive archive) {
         AnalysisResult result = new AnalysisResult();
+        java.util.Set<String> versionedInternals = new java.util.HashSet<>();
         for (JarEntryData entry : archive.entries()) {
-            if (!entry.isClassFile()) continue;
+            if (entry.isVersionedClassFile()) {
+                try {
+                    ClassReader reader = new ClassReader(entry.bytes());
+                    versionedInternals.add(reader.getClassName());
+                } catch (Exception ignored) {
+                    // ignore
+                }
+            }
+        }
+        for (JarEntryData entry : archive.entries()) {
+            if (!entry.isClassFile() || entry.isVersionedClassFile()) continue;
             try {
                 ClassReader reader = new ClassReader(entry.bytes());
                 ClassNode node = new ClassNode();
@@ -26,6 +37,14 @@ public final class ClassAnalyzer {
                 result.classes().put(node.name, analysis);
             } catch (Exception e) {
                 result.addWarning("Failed to analyze class " + entry.name() + ": " + e.getMessage());
+            }
+        }
+        for (String internal : versionedInternals) {
+            ClassAnalysis ca = result.getClass(internal);
+            if (ca != null) {
+                ca.classSymbol().mark(SafetyClassification.PRESERVE, "Multi-release versioned class");
+                ca.methods().values().forEach(r -> r.mark(SafetyClassification.PRESERVE, "Multi-release versioned class"));
+                ca.fields().values().forEach(r -> r.mark(SafetyClassification.PRESERVE, "Multi-release versioned class"));
             }
         }
         return result;

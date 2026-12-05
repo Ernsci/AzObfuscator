@@ -17,13 +17,17 @@ public final class RenamingTransformer {
     public JarArchive apply(JarArchive archive, MappingRegistry registry) {
         List<JarEntryData> out = new ArrayList<>();
         for (JarEntryData entry : archive.entries()) {
-            if (entry.isClassFile()) {
-                out.add(remapClassEntry(entry, registry));
-            } else if (!entry.directory() && entry.name().startsWith("META-INF/services/")) {
-                out.add(remapServiceLoader(entry, registry));
-            } else if (!entry.directory() && isPluginMetadata(entry.name())) {
-                out.add(remapPluginMetadata(entry, registry));
-            } else {
+            try {
+                if (entry.isClassFile()) {
+                    out.add(remapClassEntry(entry, registry));
+                } else if (!entry.directory() && entry.name().startsWith("META-INF/services/")) {
+                    out.add(remapServiceLoader(entry, registry));
+                } else if (!entry.directory() && isPluginMetadata(entry.name())) {
+                    out.add(remapPluginMetadata(entry, registry));
+                } else {
+                    out.add(entry);
+                }
+            } catch (RuntimeException e) {
                 out.add(entry);
             }
         }
@@ -39,7 +43,8 @@ public final class RenamingTransformer {
         node.accept(writer);
         String oldName = reader.getClassName();
         String newName = registry.mapClassName(oldName);
-        String newEntryName = newName + ".class";
+        // Preserve multi-release versioned entry paths to avoid collisions and keep MRJ structure.
+        String newEntryName = entry.isVersionedClassFile() ? entry.name() : (newName + ".class");
         return new JarEntryData(newEntryName, writer.toByteArray(), false, entry.time());
     }
 

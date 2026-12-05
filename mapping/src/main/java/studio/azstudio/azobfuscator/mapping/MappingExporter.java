@@ -13,18 +13,23 @@ public final class MappingExporter {
         if (outputPath == null) return;
         Path parent = outputPath.toAbsolutePath().getParent();
         if (parent != null) Files.createDirectories(parent);
-        StringBuilder sb = new StringBuilder();
-        sb.append("# AzObfuscator mappings\n");
-        appendSection(sb, "CLASS", registry.classes());
-        appendSection(sb, "METHOD", registry.methods());
-        appendSection(sb, "FIELD", registry.fields());
-        appendSection(sb, "PACKAGE", registry.packages());
-        Files.writeString(outputPath, sb.toString(), StandardCharsets.UTF_8);
+        try (java.io.BufferedWriter w = Files.newBufferedWriter(outputPath, StandardCharsets.UTF_8)) {
+            w.write("# AzObfuscator mappings\n");
+            appendSection(w, "CLASS", registry.classes());
+            appendSection(w, "METHOD", registry.methods());
+            appendSection(w, "FIELD", registry.fields());
+            appendSection(w, "PACKAGE", registry.packages());
+        }
     }
 
-    private static void appendSection(StringBuilder sb, String type, Map<String, String> map) {
+    private static void appendSection(java.io.BufferedWriter w, String type, Map<String, String> map) throws IOException {
         for (Map.Entry<String, String> e : map.entrySet()) {
-            sb.append(type).append('\t').append(e.getKey()).append('\t').append(e.getValue()).append('\n');
+            w.write(type);
+            w.write('\t');
+            w.write(e.getKey());
+            w.write('\t');
+            w.write(e.getValue());
+            w.write('\n');
         }
     }
 }

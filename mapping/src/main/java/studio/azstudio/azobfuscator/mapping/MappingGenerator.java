@@ -136,41 +136,52 @@ public final class MappingGenerator {
     }
 
     private void collectUpAndDown(AnalysisResult analysis, String owner, String name, String desc, Set<String> group, Set<String> visitedTypes) {
+        collectUp(analysis, owner, name, desc, group, new HashSet<>());
+        // descendants of every member owner (plugin classes)
+        Set<String> owners = new HashSet<>();
+        for (String member : group) {
+            String[] parts = splitMethodKey(member);
+            owners.add(parts[0]);
+        }
+        Set<String> seen = new HashSet<>(owners);
+        java.util.ArrayDeque<String> q = new java.util.ArrayDeque<>(owners);
+        while (!q.isEmpty()) {
+            String cur = q.poll();
+            for (String child : HierarchyAnalyzer.descendants(analysis, cur)) {
+                if (!seen.add(child)) continue;
+                ClassAnalysis childAnalysis = analysis.getClass(child);
+                if (childAnalysis == null) continue;
+                group.add(MappingRegistry.methodKey(child, name, desc));
+                q.add(child);
+            }
+        }
+    }
+
+    private void collectUp(AnalysisResult analysis, String owner, String name, String desc, Set<String> group, Set<String> visitedTypes) {
+        if (!visitedTypes.add(owner)) return;
         String key = MappingRegistry.methodKey(owner, name, desc);
         boolean external = !analysis.isPluginClass(owner);
         boolean includeOwner = !external || (isJdkOwner(owner) && isKnownJdkObjectMethod(name, desc)) || (!isJdkOwner(owner));
-        // For unknown JDK methods (e.g. Object.greet) don't include the external owner in group.
         if (external && isJdkOwner(owner) && !isKnownJdkObjectMethod(name, desc)) {
             includeOwner = false;
         }
         if (includeOwner) {
             group.add(key);
         }
-        if (!visitedTypes.add(owner)) return;
 
         ClassAnalysis ca = analysis.getClass(owner);
         if (ca != null) {
             org.objectweb.asm.tree.ClassNode node = ca.classNode();
             if (node.superName != null) {
-                collectUpAndDown(analysis, node.superName, name, desc, group, visitedTypes);
+                collectUp(analysis, node.superName, name, desc, group, visitedTypes);
             }
             if (node.interfaces != null) {
                 for (String itf : node.interfaces) {
-                    collectUpAndDown(analysis, itf, name, desc, group, visitedTypes);
+                    collectUp(analysis, itf, name, desc, group, visitedTypes);
                 }
             }
         } else if (external && !isJdkOwner(owner)) {
-            // Non-JDK external type in hierarchy: keep conservative by leaving it in group (blocks rename).
             group.add(key);
-            return;
-        }
-
-        // downwards: all descendants that declare or could inherit this method signature
-        for (String child : HierarchyAnalyzer.descendants(analysis, owner)) {
-            ClassAnalysis childAnalysis = analysis.getClass(child);
-            if (childAnalysis == null) continue;
-            group.add(MappingRegistry.methodKey(child, name, desc));
-            collectUpAndDown(analysis, child, name, desc, group, visitedTypes);
         }
     }
 

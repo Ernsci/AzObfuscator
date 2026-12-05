@@ -37,6 +37,10 @@ public final class JarEntryData {
         return !directory && ClassFileInfo.isClassFile(name, bytes);
     }
 
+    public boolean isVersionedClassFile() {
+        return isClassFile() && name.startsWith("META-INF/versions/");
+    }
+
     public boolean isManifest() {
         return "META-INF/MANIFEST.MF".equalsIgnoreCase(name);
     }

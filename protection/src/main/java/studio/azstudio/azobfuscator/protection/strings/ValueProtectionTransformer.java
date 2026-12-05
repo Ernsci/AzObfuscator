@@ -58,7 +58,12 @@ public final class ValueProtectionTransformer {
                 out.add(entry);
                 continue;
             }
-            out.add(transformClass(entry, options, buildKey, random, strings, ints));
+            try {
+                out.add(transformClass(entry, options, buildKey, random, strings, ints));
+            } catch (RuntimeException e) {
+                // Skip classes that become too large/unsupported after transform (e.g. huge static initializers).
+                out.add(entry);
+            }
         }
         return new JarArchive(out);
     }

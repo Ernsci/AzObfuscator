@@ -26,7 +26,8 @@ public final class ControlFlowTransformer {
         List<JarEntryData> out = new ArrayList<>(archive.entries().size());
         for (JarEntryData entry : archive.entries()) {
             if (!entry.isClassFile()) { out.add(entry); continue; }
-            out.add(transform(entry, options));
+            try { out.add(transform(entry, options)); }
+            catch (RuntimeException e) { out.add(entry); }
         }
         return new JarArchive(out);
     }
