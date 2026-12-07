@@ -147,8 +147,11 @@ public final class AzObfuscatorCli implements Callable<Integer> {
         @Option(names = "--profile", paramLabel = "PLATFORM", description = "Minecraft platform profile (auto, bukkit, spigot, paper, folia, purpur, pufferfish, leaves, custom).")
         private String profile;
 
-        @Option(names = "--level", paramLabel = "LEVEL", description = "Protection level (balanced, strong, maximum). Phase 1 records this setting but does not apply transformations.")
+        @Option(names = "--level", paramLabel = "LEVEL", description = "Protection level (balanced, strong, maximum).")
         private String level;
+
+        @Option(names = {"-cp", "--classpath"}, paramLabel = "JAR", description = "External library JAR(s) such as Paper/Spigot API for accurate bytecode frame verification.")
+        private java.util.List<Path> classpath;
 
         @Option(names = "--overwrite", description = "Overwrite output file if it exists.")
         private boolean overwrite;
@@ -201,6 +204,17 @@ public final class AzObfuscatorCli implements Callable<Integer> {
             }
             if (overwrite) {
                 config.output.overwrite = true;
+            }
+            if (classpath != null && !classpath.isEmpty()) {
+                if (config.compatibility == null) {
+                    config.compatibility = new studio.azstudio.azobfuscator.core.config.CompatibilityConfig();
+                }
+                if (config.compatibility.classpath == null) {
+                    config.compatibility.classpath = new java.util.ArrayList<>();
+                }
+                for (Path p : classpath) {
+                    config.compatibility.classpath.add(p.toAbsolutePath().normalize().toString());
+                }
             }
         }
 

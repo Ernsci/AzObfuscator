@@ -22,7 +22,7 @@ public final class PreservationRuleGenerator {
                     if (rec != null) rec.mark(SafetyClassification.PRESERVE, "Excluded by dependency rules");
                 }
                 for (var field : node.fields) {
-                    SymbolRecord rec = analysis.fields().get(field.name + ":" + field.desc);
+                    SymbolRecord rec = analysis.fields().get(field.name + field.desc);
                     if (rec != null) rec.mark(SafetyClassification.PRESERVE, "Excluded by dependency rules");
                 }
                 continue;
@@ -125,7 +125,7 @@ public final class PreservationRuleGenerator {
                     }
                 }
                 for (var field : node.fields) {
-                    SymbolRecord rec = analysis.fields().get(field.name + ":" + field.desc);
+                    SymbolRecord rec = analysis.fields().get(field.name + field.desc);
                     if (rec != null && componentNames.contains(field.name)) {
                         rec.mark(SafetyClassification.PRESERVE, "Record component field");
                     }

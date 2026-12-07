@@ -4,6 +4,8 @@ import org.objectweb.asm.*;
 import org.objectweb.asm.tree.*;
 import studio.azstudio.azobfuscator.archive.JarArchive;
 import studio.azstudio.azobfuscator.archive.JarEntryData;
+import studio.azstudio.azobfuscator.protection.ClassHierarchyResolver;
+import studio.azstudio.azobfuscator.protection.HierarchyClassWriter;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -23,17 +25,22 @@ public final class ReferenceTransformer {
     private static final String BOOTSTRAP_DESC = "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/invoke/CallSite;";
 
     public JarArchive apply(JarArchive archive, Options options) {
+        return apply(archive, options, ClassHierarchyResolver.forArchive(archive));
+    }
+
+    public JarArchive apply(JarArchive archive, Options options, ClassHierarchyResolver resolver) {
         if (options == null || !options.enabled || !options.indirection) return archive;
+        ClassHierarchyResolver hierarchy = resolver == null ? ClassHierarchyResolver.forArchive(archive) : resolver;
         List<JarEntryData> out = new ArrayList<>(archive.entries().size());
         for (JarEntryData entry : archive.entries()) {
             if (!entry.isClassFile()) { out.add(entry); continue; }
-            try { out.add(transform(entry)); }
+            try { out.add(transform(entry, hierarchy)); }
             catch (RuntimeException e) { out.add(entry); }
         }
         return new JarArchive(out);
     }
 
-    private JarEntryData transform(JarEntryData entry) {
+    private JarEntryData transform(JarEntryData entry, ClassHierarchyResolver resolver) {
         ClassReader reader = new ClassReader(entry.bytes());
         ClassNode node = new ClassNode();
         reader.accept(node, 0);
@@ -58,7 +65,7 @@ public final class ReferenceTransformer {
 
         if (!changed) return entry;
         injectBootstrap(node);
-        ClassWriter writer = new SafeClassWriter(ClassWriter.COMPUTE_FRAMES | ClassWriter.COMPUTE_MAXS);
+        ClassWriter writer = new HierarchyClassWriter(ClassWriter.COMPUTE_FRAMES | ClassWriter.COMPUTE_MAXS, resolver);
         node.accept(writer);
         return new JarEntryData(entry.name(), writer.toByteArray(), false, entry.time());
     }
@@ -120,14 +127,5 @@ public final class ReferenceTransformer {
         mn.maxStack = 5;
         mn.maxLocals = 9;
         node.methods.add(mn);
-    }
-
-    private static final class SafeClassWriter extends ClassWriter {
-        SafeClassWriter(int flags) { super(flags); }
-        @Override
-        protected String getCommonSuperClass(String type1, String type2) {
-            try { return super.getCommonSuperClass(type1, type2); }
-            catch (Throwable ignored) { return "java/lang/Object"; }
-        }
     }
 }

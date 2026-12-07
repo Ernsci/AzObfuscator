@@ -6,6 +6,8 @@ import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.*;
 import studio.azstudio.azobfuscator.archive.JarArchive;
 import studio.azstudio.azobfuscator.archive.JarEntryData;
+import studio.azstudio.azobfuscator.protection.ClassHierarchyResolver;
+import studio.azstudio.azobfuscator.protection.HierarchyClassWriter;
 
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -48,9 +50,14 @@ public final class ValueProtectionTransformer {
     }
 
     public JarArchive apply(JarArchive archive, Options options, int buildKey, Random random) {
+        return apply(archive, options, buildKey, random, ClassHierarchyResolver.forArchive(archive));
+    }
+
+    public JarArchive apply(JarArchive archive, Options options, int buildKey, Random random, ClassHierarchyResolver resolver) {
         boolean strings = options != null && options.stringsEnabled;
         boolean ints = options != null && options.constantsEnabled && options.integers;
         if (!strings && !ints) return archive;
+        ClassHierarchyResolver hierarchy = resolver == null ? ClassHierarchyResolver.forArchive(archive) : resolver;
 
         List<JarEntryData> out = new ArrayList<>(archive.entries().size());
         for (JarEntryData entry : archive.entries()) {
@@ -59,9 +66,8 @@ public final class ValueProtectionTransformer {
                 continue;
             }
             try {
-                out.add(transformClass(entry, options, buildKey, random, strings, ints));
+                out.add(transformClass(entry, options, buildKey, random, strings, ints, hierarchy));
             } catch (RuntimeException e) {
-                // Skip classes that become too large/unsupported after transform (e.g. huge static initializers).
                 out.add(entry);
             }
         }
@@ -73,7 +79,8 @@ public final class ValueProtectionTransformer {
                                          int buildKey,
                                          Random random,
                                          boolean stringsEnabled,
-                                         boolean intsEnabled) {
+                                         boolean intsEnabled,
+                                         ClassHierarchyResolver resolver) {
         ClassReader reader = new ClassReader(entry.bytes());
         ClassNode node = new ClassNode();
         reader.accept(node, 0);
@@ -175,7 +182,7 @@ public final class ValueProtectionTransformer {
         if (changedInts) injectIntDecoder(node);
         if (changedLongs) injectLongDecoder(node);
 
-        ClassWriter writer = new SafeClassWriter(ClassWriter.COMPUTE_FRAMES | ClassWriter.COMPUTE_MAXS);
+        ClassWriter writer = new HierarchyClassWriter(ClassWriter.COMPUTE_FRAMES | ClassWriter.COMPUTE_MAXS, resolver);
         node.accept(writer);
         return new JarEntryData(entry.name(), writer.toByteArray(), false, entry.time());
     }
@@ -246,18 +253,34 @@ public final class ValueProtectionTransformer {
         if (patterns == null) return false;
         for (String p : patterns) {
             if (p == null || p.isBlank()) continue;
-            String pat = p.trim().replace('/', '.');
-            if (pat.endsWith("**")) {
-                String prefix = pat.substring(0, pat.length() - 2);
-                if (dottedClass.startsWith(prefix)) return true;
-            } else if (pat.endsWith("*")) {
-                String prefix = pat.substring(0, pat.length() - 1);
-                if (dottedClass.startsWith(prefix)) return true;
-            } else if (dottedClass.equals(pat)) {
-                return true;
-            }
+            if (matchesGlob(dottedClass, p.trim().replace('/', '.'))) return true;
         }
         return false;
+    }
+
+    private static boolean matchesGlob(String text, String pattern) {
+        StringBuilder regex = new StringBuilder("^");
+        int i = 0;
+        while (i < pattern.length()) {
+            char c = pattern.charAt(i);
+            if (c == '*') {
+                if (i + 1 < pattern.length() && pattern.charAt(i + 1) == '*') {
+                    regex.append(".*");
+                    i += 2;
+                } else {
+                    regex.append("[^.]*");
+                    i++;
+                }
+            } else if (".^$+()[]{}|\\?".indexOf(c) >= 0) {
+                regex.append('\\').append(c);
+                i++;
+            } else {
+                regex.append(c);
+                i++;
+            }
+        }
+        regex.append('$');
+        return text.matches(regex.toString());
     }
 
     private static boolean excludedMethod(String internalClass, MethodNode method, List<String> patterns) {
@@ -616,21 +639,5 @@ public final class ValueProtectionTransformer {
         mn.maxStack = 6;
         mn.maxLocals = 3;
         node.methods.add(mn);
-    }
-
-    private static final class SafeClassWriter extends ClassWriter {
-        SafeClassWriter(int flags) {
-            super(flags);
-        }
-
-        @Override
-        protected String getCommonSuperClass(String type1, String type2) {
-            try {
-                return super.getCommonSuperClass(type1, type2);
-            } catch (Throwable ignored) {
-                // No classpath available; safe fallback for unrelated plugin classes.
-                return "java/lang/Object";
-            }
-        }
     }
 }

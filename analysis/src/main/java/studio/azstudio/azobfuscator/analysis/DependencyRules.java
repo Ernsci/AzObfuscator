@@ -42,17 +42,33 @@ public record DependencyRules(String defaultPolicy, List<String> include, List<S
         if (patterns == null) return false;
         for (String p : patterns) {
             if (p == null || p.isBlank()) continue;
-            String pat = p.trim().replace('/', '.');
-            if (pat.endsWith("**")) {
-                String prefix = pat.substring(0, pat.length() - 2);
-                if (dotted.startsWith(prefix)) return true;
-            } else if (pat.endsWith("*")) {
-                String prefix = pat.substring(0, pat.length() - 1);
-                if (dotted.startsWith(prefix)) return true;
-            } else if (dotted.equals(pat)) {
-                return true;
-            }
+            if (matchesGlob(dotted, p.trim().replace('/', '.'))) return true;
         }
         return false;
+    }
+
+    private static boolean matchesGlob(String text, String pattern) {
+        StringBuilder regex = new StringBuilder("^");
+        int i = 0;
+        while (i < pattern.length()) {
+            char c = pattern.charAt(i);
+            if (c == '*') {
+                if (i + 1 < pattern.length() && pattern.charAt(i + 1) == '*') {
+                    regex.append(".*");
+                    i += 2;
+                } else {
+                    regex.append("[^.]*");
+                    i++;
+                }
+            } else if (".^$+()[]{}|\\?".indexOf(c) >= 0) {
+                regex.append('\\').append(c);
+                i++;
+            } else {
+                regex.append(c);
+                i++;
+            }
+        }
+        regex.append('$');
+        return text.matches(regex.toString());
     }
 }

@@ -9,5 +9,5 @@ public class DependenciesConfig {
     public String defaultPolicy = "preserve";
 
     public List<String> include = new ArrayList<>(List.of("com.azstudio.internal.**"));
-    public List<String> exclude = new ArrayList<>(List.of("org.bukkit.**", "io.papermc.**"));
+    public List<String> exclude = new ArrayList<>(List.of("org.bukkit.**", "io.papermc.**", "**.libs.**"));
 }

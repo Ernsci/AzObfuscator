@@ -82,9 +82,13 @@ public final class RenamingTransformer {
         for (int i = 0; i < lines.length; i++) {
             String line = lines[i];
             String trimmed = line.trim();
-            if (trimmed.startsWith("main:")) {
-                String prefix = line.substring(0, line.indexOf("main:") + "main:".length());
-                String value = trimmed.substring("main:".length()).trim();
+            String matchedKey = null;
+            if (trimmed.startsWith("main:")) matchedKey = "main:";
+            else if (trimmed.startsWith("loader:")) matchedKey = "loader:";
+            else if (trimmed.startsWith("bootstrapper:")) matchedKey = "bootstrapper:";
+            if (matchedKey != null) {
+                String prefix = line.substring(0, line.indexOf(matchedKey) + matchedKey.length());
+                String value = trimmed.substring(matchedKey.length()).trim();
                 String quote = "";
                 if ((value.startsWith("\"") && value.endsWith("\"")) || (value.startsWith("'") && value.endsWith("'"))) {
                     quote = value.substring(0, 1);

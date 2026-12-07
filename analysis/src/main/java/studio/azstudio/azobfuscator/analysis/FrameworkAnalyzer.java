@@ -12,8 +12,42 @@ public final class FrameworkAnalyzer {
 
     public static void analyze(JarArchive archive, AnalysisResult result) {
         markMainClass(result);
+        markPaperPluginEntrypoints(archive, result);
         markPluginContracts(result);
         markServiceLoaderProviders(archive, result);
+    }
+
+    private static void markPaperPluginEntrypoints(JarArchive archive, AnalysisResult result) {
+        var entryOpt = archive.get("paper-plugin.yml");
+        if (entryOpt.isEmpty()) return;
+        String content = new String(entryOpt.get().bytes(), StandardCharsets.UTF_8);
+        for (String rawLine : content.split("\\R")) {
+            String trimmed = rawLine.trim();
+            String key = null;
+            if (trimmed.startsWith("loader:")) key = "loader:";
+            else if (trimmed.startsWith("bootstrapper:")) key = "bootstrapper:";
+            if (key == null) continue;
+            String value = trimmed.substring(key.length()).trim();
+            if ((value.startsWith("\"") && value.endsWith("\"")) || (value.startsWith("'") && value.endsWith("'"))) {
+                value = value.substring(1, value.length() - 1);
+            }
+            if (value.isBlank()) continue;
+            ClassAnalysis analysis = result.getClass(value.replace('.', '/'));
+            if (analysis == null) {
+                result.addWarning("Paper " + key + " class declared in paper-plugin.yml was not found in JAR: " + value);
+                continue;
+            }
+            analysis.classSymbol().mark(SafetyClassification.PRESERVE, "Paper plugin " + key + " class declared in paper-plugin.yml");
+            for (MethodNode method : analysis.classNode().methods) {
+                SymbolRecord rec = analysis.methods().get(method.name + method.desc);
+                if (rec == null) continue;
+                if ("<init>".equals(method.name) || "<clinit>".equals(method.name)
+                        || "classloader".equals(method.name) || "bootstrap".equals(method.name)
+                        || "createPlugin".equals(method.name)) {
+                    rec.mark(SafetyClassification.PRESERVE, "Paper plugin lifecycle/entrypoint method");
+                }
+            }
+        }
     }
 
     private static void markMainClass(AnalysisResult result) {
@@ -60,13 +94,20 @@ public final class FrameworkAnalyzer {
                 }
             }
 
-            // enum values/valueOf are JVM/framework sensitive
             if ((node.access & org.objectweb.asm.Opcodes.ACC_ENUM) != 0) {
                 analysis.classSymbol().mark(SafetyClassification.CAUTION, "Enum type");
                 for (MethodNode method : node.methods) {
                     SymbolRecord rec = analysis.methods().get(method.name + method.desc);
                     if (rec != null && ("values".equals(method.name) || "valueOf".equals(method.name) || "<init>".equals(method.name) || "<clinit>".equals(method.name))) {
                         rec.mark(SafetyClassification.PRESERVE, "Enum synthetic/special method");
+                    }
+                }
+                for (var field : node.fields) {
+                    if ((field.access & org.objectweb.asm.Opcodes.ACC_ENUM) != 0) {
+                        SymbolRecord rec = analysis.fields().get(field.name + field.desc);
+                        if (rec != null) {
+                            rec.mark(SafetyClassification.PRESERVE, "Enum constant field");
+                        }
                     }
                 }
             }

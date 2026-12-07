@@ -15,6 +15,7 @@ import studio.azstudio.azobfuscator.mapping.MappingGenerator;
 import studio.azstudio.azobfuscator.mapping.MappingRegistry;
 import studio.azstudio.azobfuscator.mapping.MappingValidator;
 import studio.azstudio.azobfuscator.mapping.RenamingOptions;
+import studio.azstudio.azobfuscator.protection.ClassHierarchyResolver;
 import studio.azstudio.azobfuscator.protection.rename.RenamingTransformer;
 import studio.azstudio.azobfuscator.protection.strings.ValueProtectionTransformer;
 import studio.azstudio.azobfuscator.protection.metadata.MetadataTransformer;
@@ -88,6 +89,16 @@ public final class AzObfuscatorEngine {
 
         JarArchive transformed = mappings.isEmpty() ? archive : new RenamingTransformer().apply(archive, mappings);
 
+        List<Path> classpathJars = new java.util.ArrayList<>();
+        if (config.compatibility != null && config.compatibility.classpath != null) {
+            for (String cp : config.compatibility.classpath) {
+                if (cp != null && !cp.isBlank()) {
+                    classpathJars.add(Path.of(cp.trim()));
+                }
+            }
+        }
+        ClassHierarchyResolver hierarchy = new ClassHierarchyResolver(transformed, classpathJars);
+
         Random random = new Random();
         int buildKey = random.nextInt();
         java.util.List<String> depExcludes = (config.dependencies != null && config.dependencies.exclude != null) ? config.dependencies.exclude : java.util.List.of();
@@ -104,19 +115,19 @@ public final class AzObfuscatorEngine {
                 constExcludes,
                 config.protection.constants == null ? java.util.List.of() : config.protection.constants.excludeMethods
         );
-        transformed = new ValueProtectionTransformer().apply(transformed, vp, buildKey, random);
+        transformed = new ValueProtectionTransformer().apply(transformed, vp, buildKey, random, hierarchy);
 
         ControlFlowTransformer.Options cf = new ControlFlowTransformer.Options(
                 config.protection.controlFlow != null && config.protection.controlFlow.enabled,
                 config.protection.controlFlow == null || config.protection.controlFlow.light
         );
-        transformed = new ControlFlowTransformer().apply(transformed, cf);
+        transformed = new ControlFlowTransformer().apply(transformed, cf, hierarchy);
 
         ReferenceTransformer.Options ref = new ReferenceTransformer.Options(
                 config.protection.references != null && config.protection.references.enabled,
                 config.protection.references == null || config.protection.references.indirection
         );
-        transformed = new ReferenceTransformer().apply(transformed, ref);
+        transformed = new ReferenceTransformer().apply(transformed, ref, hierarchy);
 
         MetadataTransformer.Options meta = new MetadataTransformer.Options(
                 config.protection.metadata != null && (config.protection.metadata.removeSourceFile || config.protection.metadata.removeLocalVariables || config.protection.metadata.removeLineNumbers || !config.protection.metadata.preserveSignatures || !config.protection.metadata.preserveAnnotations),

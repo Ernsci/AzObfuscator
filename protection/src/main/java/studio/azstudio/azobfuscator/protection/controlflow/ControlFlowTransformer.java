@@ -6,6 +6,8 @@ import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.*;
 import studio.azstudio.azobfuscator.archive.JarArchive;
 import studio.azstudio.azobfuscator.archive.JarEntryData;
+import studio.azstudio.azobfuscator.protection.ClassHierarchyResolver;
+import studio.azstudio.azobfuscator.protection.HierarchyClassWriter;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -22,17 +24,22 @@ public final class ControlFlowTransformer {
     }
 
     public JarArchive apply(JarArchive archive, Options options) {
+        return apply(archive, options, ClassHierarchyResolver.forArchive(archive));
+    }
+
+    public JarArchive apply(JarArchive archive, Options options, ClassHierarchyResolver resolver) {
         if (options == null || !options.enabled) return archive;
+        ClassHierarchyResolver hierarchy = resolver == null ? ClassHierarchyResolver.forArchive(archive) : resolver;
         List<JarEntryData> out = new ArrayList<>(archive.entries().size());
         for (JarEntryData entry : archive.entries()) {
             if (!entry.isClassFile()) { out.add(entry); continue; }
-            try { out.add(transform(entry, options)); }
+            try { out.add(transform(entry, options, hierarchy)); }
             catch (RuntimeException e) { out.add(entry); }
         }
         return new JarArchive(out);
     }
 
-    private JarEntryData transform(JarEntryData entry, Options options) {
+    private JarEntryData transform(JarEntryData entry, Options options, ClassHierarchyResolver resolver) {
         ClassReader reader = new ClassReader(entry.bytes());
         ClassNode node = new ClassNode();
         reader.accept(node, 0);
@@ -47,7 +54,7 @@ public final class ControlFlowTransformer {
         }
 
         if (!changed) return entry;
-        ClassWriter writer = new SafeClassWriter(ClassWriter.COMPUTE_FRAMES | ClassWriter.COMPUTE_MAXS);
+        ClassWriter writer = new HierarchyClassWriter(ClassWriter.COMPUTE_FRAMES | ClassWriter.COMPUTE_MAXS, resolver);
         node.accept(writer);
         return new JarEntryData(entry.name(), writer.toByteArray(), false, entry.time());
     }
@@ -88,7 +95,11 @@ public final class ControlFlowTransformer {
         LabelNode dead2 = new LabelNode();
         InsnList block = new InsnList();
         block.add(new LdcInsnNode(org.objectweb.asm.Type.getObjectType("java/lang/String")));
-        block.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, "java/lang/Object", "hashCode", "()I", false));
+        block.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "java/lang/System", "identityHashCode", "(Ljava/lang/Object;)I", false));
+        block.add(new InsnNode(Opcodes.DUP));
+        block.add(new InsnNode(Opcodes.ICONST_1));
+        block.add(new InsnNode(Opcodes.IADD));
+        block.add(new InsnNode(Opcodes.IMUL));
         block.add(new InsnNode(Opcodes.ICONST_1));
         block.add(new InsnNode(Opcodes.IAND));
         block.add(new JumpInsnNode(Opcodes.IFEQ, real));
@@ -118,14 +129,5 @@ public final class ControlFlowTransformer {
         if ("<init>".equals(method.name) || "<clinit>".equals(method.name)) return false;
         if (method.tryCatchBlocks != null && !method.tryCatchBlocks.isEmpty()) return false;
         return true;
-    }
-
-    private static final class SafeClassWriter extends ClassWriter {
-        SafeClassWriter(int flags) { super(flags); }
-        @Override
-        protected String getCommonSuperClass(String type1, String type2) {
-            try { return super.getCommonSuperClass(type1, type2); }
-            catch (Throwable ignored) { return "java/lang/Object"; }
-        }
     }
 }
