@@ -5,6 +5,7 @@ import studio.azstudio.azobfuscator.analysis.ClassAnalysis;
 import studio.azstudio.azobfuscator.analysis.HierarchyAnalyzer;
 import studio.azstudio.azobfuscator.analysis.SafetyClassification;
 import studio.azstudio.azobfuscator.analysis.SymbolRecord;
+import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.FieldNode;
 import org.objectweb.asm.tree.MethodNode;
 
@@ -98,10 +99,20 @@ public final class MappingGenerator {
         Map<String, String> ownerToGroup = new HashMap<>();
 
         for (ClassAnalysis ca : classes) {
+            if (ca.classSymbol().classification() == SafetyClassification.PRESERVE) continue;
             for (MethodNode method : ca.classNode().methods) {
+                if ("<init>".equals(method.name) || "<clinit>".equals(method.name)) continue;
+                if (isKnownJdkObjectMethod(method.name, method.desc)) continue;
+                SymbolRecord rec = ca.methods().get(method.name + method.desc);
+                if (rec == null || rec.classification() != SafetyClassification.SAFE) continue;
                 String key = MappingRegistry.methodKey(ca.internalName(), method.name, method.desc);
                 if (ownerToGroup.containsKey(key)) continue;
-                Set<String> group = collectMethodGroup(analysis, ca.internalName(), method.name, method.desc);
+                Set<String> group;
+                if ((method.access & (Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC)) != 0) {
+                    group = Set.of(key);
+                } else {
+                    group = collectMethodGroup(analysis, ca.internalName(), method.name, method.desc);
+                }
                 String groupId = "mgrp:" + ca.internalName() + "." + method.name + method.desc;
                 for (String member : group) {
                     ownerToGroup.put(member, groupId);
@@ -147,7 +158,10 @@ public final class MappingGenerator {
         java.util.ArrayDeque<String> q = new java.util.ArrayDeque<>(owners);
         while (!q.isEmpty()) {
             String cur = q.poll();
-            for (String child : HierarchyAnalyzer.descendants(analysis, cur)) {
+            if ("java/lang/Object".equals(cur)) continue;
+            Set<String> directChildren = analysis.classToChildren().get(cur);
+            if (directChildren == null) continue;
+            for (String child : directChildren) {
                 if (!seen.add(child)) continue;
                 ClassAnalysis childAnalysis = analysis.getClass(child);
                 if (childAnalysis == null) continue;
