@@ -104,6 +104,85 @@ class ProductionReadinessTest {
         assertEquals(SafetyClassification.PRESERVE, res.getClass("me/eren/p/Mode").fields().get("ACTIVELme/eren/p/Mode;").classification());
     }
 
+    @Test
+    void reflectivelyLoadedBridgeClassesAndMethodsArePreserved(@TempDir Path tmp) throws Exception {
+        byte[] mainCls = buildReflectiveCallerClass("me/eren/demo/Main", "me.eren.demo.bridge.PacketBridge", "register");
+        byte[] bridgeCls = buildBridgeClass("me/eren/demo/bridge/PacketBridge", "register");
+        byte[] internalCls = buildSimpleClass("me/eren/demo/InternalOnly", "java/lang/Object");
+        byte[] pluginYml = "name: Demo\nversion: 1.0.0\nmain: me.eren.demo.Main\n".getBytes(StandardCharsets.UTF_8);
+
+        Path inJar = tmp.resolve("refl-demo.jar");
+        Path outJar = tmp.resolve("refl-demo-protected.jar");
+        JarWriter.write(new JarArchive(List.of(
+                new JarEntryData("plugin.yml", pluginYml, false, 0L),
+                new JarEntryData("me/eren/demo/Main.class", mainCls, false, 0L),
+                new JarEntryData("me/eren/demo/bridge/PacketBridge.class", bridgeCls, false, 0L),
+                new JarEntryData("me/eren/demo/InternalOnly.class", internalCls, false, 0L)
+        )), inJar);
+
+        AzObfuscatorConfig cfg = AzObfuscatorConfig.defaults();
+        cfg.reporting.enabled = false;
+        new AzObfuscatorEngine().protect(inJar, outJar, cfg);
+
+        JarArchive protectedArchive = JarReader.read(outJar);
+        assertTrue(protectedArchive.contains("me/eren/demo/bridge/PacketBridge.class"));
+        assertFalse(protectedArchive.contains("me/eren/demo/InternalOnly.class"));
+
+        Class<?> loaded = new ByteArrayClassLoader().define(
+                "me.eren.demo.bridge.PacketBridge",
+                protectedArchive.get("me/eren/demo/bridge/PacketBridge.class").orElseThrow().bytes()
+        );
+        assertEquals("ok", loaded.getMethod("register").invoke(null));
+    }
+
+    private static byte[] buildReflectiveCallerClass(String name, String targetFqcn, String methodName) {
+        ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+        cw.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, name, null, "org/bukkit/plugin/java/JavaPlugin", null);
+        MethodVisitor init = cw.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
+        init.visitCode();
+        init.visitVarInsn(Opcodes.ALOAD, 0);
+        init.visitMethodInsn(Opcodes.INVOKESPECIAL, "org/bukkit/plugin/java/JavaPlugin", "<init>", "()V", false);
+        init.visitInsn(Opcodes.RETURN);
+        init.visitMaxs(1, 1);
+        init.visitEnd();
+
+        MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "onEnable", "()V", null, null);
+        mv.visitCode();
+        mv.visitLdcInsn(targetFqcn);
+        mv.visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/Class", "forName", "(Ljava/lang/String;)Ljava/lang/Class;", false);
+        mv.visitLdcInsn(methodName);
+        mv.visitInsn(Opcodes.ICONST_0);
+        mv.visitTypeInsn(Opcodes.ANEWARRAY, "java/lang/Class");
+        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/Class", "getMethod", "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;", false);
+        mv.visitInsn(Opcodes.POP);
+        mv.visitInsn(Opcodes.RETURN);
+        mv.visitMaxs(0, 0);
+        mv.visitEnd();
+        cw.visitEnd();
+        return cw.toByteArray();
+    }
+
+    private static byte[] buildBridgeClass(String name, String methodName) {
+        ClassWriter cw = new ClassWriter(0);
+        cw.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, name, null, "java/lang/Object", null);
+        MethodVisitor init = cw.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
+        init.visitCode();
+        init.visitVarInsn(Opcodes.ALOAD, 0);
+        init.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
+        init.visitInsn(Opcodes.RETURN);
+        init.visitMaxs(1, 1);
+        init.visitEnd();
+
+        MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, methodName, "()Ljava/lang/String;", null, null);
+        mv.visitCode();
+        mv.visitLdcInsn("ok");
+        mv.visitInsn(Opcodes.ARETURN);
+        mv.visitMaxs(1, 0);
+        mv.visitEnd();
+        cw.visitEnd();
+        return cw.toByteArray();
+    }
+
     private static byte[] buildSimpleClass(String name, String superName) {
         ClassWriter cw = new ClassWriter(0);
         cw.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, name, null, superName, null);

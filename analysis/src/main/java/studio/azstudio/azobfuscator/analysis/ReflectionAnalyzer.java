@@ -1,14 +1,19 @@
 package studio.azstudio.azobfuscator.analysis;
 
+import org.objectweb.asm.tree.AbstractInsnNode;
+import org.objectweb.asm.tree.FieldNode;
+import org.objectweb.asm.tree.LdcInsnNode;
+import org.objectweb.asm.tree.MethodNode;
+
 public final class ReflectionAnalyzer {
     private ReflectionAnalyzer() {}
 
     public static void analyze(AnalysisResult result) {
         for (ClassAnalysis analysis : result.classes().values()) {
+            preserveReflectiveStringTargets(result, analysis);
             if (analysis.reflectionPatterns().isEmpty()) {
                 continue;
             }
-            // Conservative: real reflection patterns make the class caution.
             analysis.classSymbol().mark(SafetyClassification.CAUTION, "Reflection patterns detected in class");
             boolean hasStrongReflection = false;
             for (String pattern : analysis.reflectionPatterns()) {
@@ -25,10 +30,43 @@ public final class ReflectionAnalyzer {
                     }
                 }
             }
-            // Keep a warning for visibility, but don't poison members for weak heuristics.
             if (hasStrongReflection || !analysis.reflectionPatterns().isEmpty()) {
                 result.addWarning("Reflection-sensitive code detected in " + analysis.internalName() + " (" + analysis.reflectionPatterns().size() + " pattern(s))");
             }
+        }
+    }
+
+    private static void preserveReflectiveStringTargets(AnalysisResult result, ClassAnalysis source) {
+        for (FieldNode field : source.classNode().fields) {
+            if (field.value instanceof String s) {
+                preserveIfTargetClass(result, source, s);
+            }
+        }
+        for (MethodNode method : source.classNode().methods) {
+            for (AbstractInsnNode insn = method.instructions.getFirst(); insn != null; insn = insn.getNext()) {
+                if (insn instanceof LdcInsnNode ldc && ldc.cst instanceof String s) {
+                    preserveIfTargetClass(result, source, s);
+                }
+            }
+        }
+    }
+
+    private static void preserveIfTargetClass(AnalysisResult result, ClassAnalysis source, String literal) {
+        if (literal == null || literal.indexOf('.') <= 0 || literal.indexOf(' ') >= 0) {
+            return;
+        }
+        String internal = literal.replace('.', '/');
+        ClassAnalysis target = result.getClass(internal);
+        if (target == null) {
+            return;
+        }
+        String reason = "Reflectively referenced by class-name literal in " + source.internalName();
+        target.classSymbol().mark(SafetyClassification.PRESERVE, reason);
+        for (SymbolRecord method : target.methods().values()) {
+            method.mark(SafetyClassification.PRESERVE, reason);
+        }
+        for (SymbolRecord field : target.fields().values()) {
+            field.mark(SafetyClassification.PRESERVE, reason);
         }
     }
 
