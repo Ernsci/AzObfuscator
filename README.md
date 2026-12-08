@@ -43,6 +43,38 @@ java -jar app/build/libs/app-0.1.0-SNAPSHOT-all.jar verify output-protected.jar
 java -jar app/build/libs/app-0.1.0-SNAPSHOT-all.jar report output-protected.jar -o report.json
 ```
 
+## Reusable Release Integration (Gradle + CLI)
+
+### 1. Gradle Plugin Projects (1-line setup)
+
+Add this line to the bottom of any Minecraft plugin's `build.gradle.kts`:
+
+```kotlin
+apply(from = "/home/eren/Desktop/work/personal/AzObfuscator/gradle/azobfuscator.gradle.kts")
+```
+
+Then run:
+
+```bash
+./gradlew releasePlugin
+# or with custom options:
+./gradlew azObfuscate -Pazobf.profile=paper -Pazobf.level=strong -Pazobf.include=me.eren.myplugin.**
+```
+
+This automatically builds `shadowJar` (or `jar`), passes every `compileClasspath` JAR via `-cp`, applies safe third-party library exclusions, runs `protect` + `verify`, writes the protected JAR to `build/libs-obf/`, and saves mappings/reports outside the JAR in `build/azobfuscator/`.
+
+### 2. Standalone CLI Release Script (Gradle, Maven, or pre-built JARs)
+
+```bash
+/home/eren/Desktop/work/personal/AzObfuscator/scripts/azobf-release.sh \
+  --input build/libs/MyPlugin-1.0.0.jar \
+  --output /home/eren/Desktop/MyPlugin-1.0.0-protected.jar \
+  --profile paper \
+  --level strong
+```
+
+It auto-detects the plugin's base package from `paper-plugin.yml`/`plugin.yml`, auto-discovers `paper-api` from `~/.gradle/caches` for `-cp`, excludes common shaded libraries, and runs `verify` before finishing.
+
 ## Configuration
 
 See:
