@@ -68,7 +68,7 @@ This automatically builds `shadowJar` (or `jar`), passes every `compileClasspath
 ```bash
 /home/eren/Desktop/work/personal/AzObfuscator/scripts/azobf-release.sh \
   --input build/libs/MyPlugin-1.0.0.jar \
-  --output /home/eren/Desktop/MyPlugin-1.0.0-protected.jar \
+  --output /home/eren/Desktop/MyPlugin-1.0.0.jar \
   --profile paper \
   --level strong
 ```

@@ -22,7 +22,7 @@ Usage: azobf-release.sh --input <plugin.jar> [options]
 
 Options:
   -i, --input <jar>         Input plugin JAR (required)
-  -o, --output <jar>        Output protected JAR (default: <input-dir>/<name>-protected.jar)
+  -o, --output <jar>        Output JAR path (default: <input-dir>/obf/<name>.jar)
   --profile <platform>      Platform profile: auto, paper, folia, bukkit, spigot, purpur (default: auto)
   --level <level>           Protection level: balanced, strong, maximum (default: strong)
   --include <pattern>       Package glob to include (repeatable; auto-detected from plugin.yml if omitted)
@@ -69,7 +69,7 @@ INPUT="$(cd "$(dirname "$INPUT")" && pwd)/$(basename "$INPUT")"
 BASE_NAME="$(basename "$INPUT" .jar)"
 
 if [[ -z "$OUTPUT" ]]; then
-  OUTPUT="$(dirname "$INPUT")/${BASE_NAME}-protected.jar"
+  OUTPUT="$(dirname "$INPUT")/obf/${BASE_NAME}.jar"
 fi
 mkdir -p "$(dirname "$OUTPUT")"
 OUTPUT="$(cd "$(dirname "$OUTPUT")" && pwd)/$(basename "$OUTPUT")"
