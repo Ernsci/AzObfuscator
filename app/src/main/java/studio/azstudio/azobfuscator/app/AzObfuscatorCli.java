@@ -156,6 +156,12 @@ public final class AzObfuscatorCli implements Callable<Integer> {
         @Option(names = "--overwrite", description = "Overwrite output file if it exists.")
         private boolean overwrite;
 
+        @Option(names = "--shrink", description = "Shrink output JAR (level-9 compression, unused class removal, metadata stripping).")
+        private boolean shrink;
+
+        @Option(names = "--keep-natives", split = ",", paramLabel = "PLATFORM", description = "Keep only matching native library platforms (e.g. Linux/x86_64,Windows/x86_64).")
+        private java.util.List<String> keepNatives;
+
         @Override
         public Integer call() {
             try {
@@ -187,6 +193,10 @@ public final class AzObfuscatorCli implements Callable<Integer> {
                             ", packages=" + result.mappings().packages().size() + ")");
                 }
                 System.out.println("Profile:   " + config.profile.protection);
+                long inBytes = java.nio.file.Files.size(result.inputPath());
+                long outBytes = java.nio.file.Files.size(result.outputPath());
+                double pct = inBytes > 0 ? ((double) (outBytes - inBytes) / (double) inBytes) * 100.0 : 0.0;
+                System.out.printf(java.util.Locale.ROOT, "Size:      %s -> %s (%+.1f%%)%n", formatBytes(inBytes), formatBytes(outBytes), pct);
                 System.out.println("Note:      " + result.message());
                 return 0;
             } catch (Exception e) {
@@ -205,6 +215,15 @@ public final class AzObfuscatorCli implements Callable<Integer> {
             if (overwrite) {
                 config.output.overwrite = true;
             }
+            if (shrink || (keepNatives != null && !keepNatives.isEmpty())) {
+                if (config.protection.shrink == null) {
+                    config.protection.shrink = new studio.azstudio.azobfuscator.core.config.ProtectionConfig.ShrinkConfig();
+                }
+                config.protection.shrink.enabled = true;
+                if (keepNatives != null && !keepNatives.isEmpty()) {
+                    config.protection.shrink.keepNativePlatforms = new java.util.ArrayList<>(keepNatives);
+                }
+            }
             if (classpath != null && !classpath.isEmpty()) {
                 if (config.compatibility == null) {
                     config.compatibility = new studio.azstudio.azobfuscator.core.config.CompatibilityConfig();
@@ -216,6 +235,12 @@ public final class AzObfuscatorCli implements Callable<Integer> {
                     config.compatibility.classpath.add(p.toAbsolutePath().normalize().toString());
                 }
             }
+        }
+
+        private static String formatBytes(long bytes) {
+            if (bytes < 1024) return bytes + " B";
+            if (bytes < 1024 * 1024) return String.format(java.util.Locale.ROOT, "%.1f KB", bytes / 1024.0);
+            return String.format(java.util.Locale.ROOT, "%.2f MB", bytes / (1024.0 * 1024.0));
         }
 
         private static Path resolveOutputPath(Path input, Path output, AzObfuscatorConfig config) {

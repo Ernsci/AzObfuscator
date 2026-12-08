@@ -15,6 +15,8 @@ EXTRA_EXCLUDES=()
 CLASSPATHS=()
 REPORT_DIR=""
 AUTO_CP=1
+SHRINK=1
+KEEP_NATIVES=""
 
 usage() {
   cat <<'EOF'
@@ -31,6 +33,8 @@ Options:
   --no-auto-cp              Disable automatic paper-api discovery in ~/.gradle/caches
   --config <file>           Use a custom azobfuscator.yml instead of generating one
   --report-dir <dir>        Directory for .map and -report.json (default: <output-dir>/azobfuscator-reports)
+  --no-shrink               Disable JAR shrinking (enabled by default)
+  --keep-natives <list>     Comma-separated native platforms to keep (e.g. Linux/x86_64,Windows/x86_64)
   --heap <size>             JVM max heap for protect (default: 2g)
   -h, --help                Show this help
 EOF
@@ -48,6 +52,8 @@ while [[ $# -gt 0 ]]; do
     --no-auto-cp) AUTO_CP=0; shift ;;
     --config) CONFIG="$2"; shift 2 ;;
     --report-dir) REPORT_DIR="$2"; shift 2 ;;
+    --no-shrink) SHRINK=0; shift ;;
+    --keep-natives) KEEP_NATIVES="$2"; shift 2 ;;
     --heap) HEAP="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -202,6 +208,12 @@ ARGS=(
   "--level=${LEVEL}"
   "-o=${OUTPUT}"
 )
+if [[ "$SHRINK" -eq 1 ]]; then
+  ARGS+=("--shrink")
+fi
+if [[ -n "$KEEP_NATIVES" ]]; then
+  ARGS+=("--keep-natives=${KEEP_NATIVES}")
+fi
 for cp in "${CLASSPATHS[@]}"; do
   ARGS+=("-cp=${cp}")
 done
@@ -220,7 +232,7 @@ fi
 java "-Xmx${HEAP}" -jar "$AZOBF_FAT_JAR" "${ARGS[@]}"
 java -Xmx1g -jar "$AZOBF_FAT_JAR" verify "$OUTPUT"
 
-if [[ -d "$CENTRAL_JARS_DIR/unobfuscated" ]]; then
+if [[ -d "$CENTRAL_JARS_DIR/unobfuscated" && "$INPUT" != "$CENTRAL_JARS_DIR/unobfuscated/${BASE_NAME}.jar" ]]; then
   cp "$INPUT" "$CENTRAL_JARS_DIR/unobfuscated/${BASE_NAME}.jar"
 fi
 if [[ -d "$CENTRAL_JARS_DIR/obfuscated" && "$OUTPUT" != "$CENTRAL_JARS_DIR/obfuscated/${BASE_NAME}.jar" ]]; then

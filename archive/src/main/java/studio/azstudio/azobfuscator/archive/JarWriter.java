@@ -18,6 +18,10 @@ public final class JarWriter {
     }
 
     public static void write(JarArchive archive, Path outputPath) throws IOException {
+        write(archive, outputPath, java.util.zip.Deflater.DEFAULT_COMPRESSION);
+    }
+
+    public static void write(JarArchive archive, Path outputPath, int compressionLevel) throws IOException {
         if (archive == null) {
             throw new IllegalArgumentException("archive is required");
         }
@@ -32,6 +36,9 @@ public final class JarWriter {
         Path temp = createTempFile(outputPath);
         try (OutputStream fileOut = new BufferedOutputStream(Files.newOutputStream(temp));
              ZipOutputStream zip = new ZipOutputStream(fileOut)) {
+            if (compressionLevel >= 0 && compressionLevel <= 9) {
+                zip.setLevel(compressionLevel);
+            }
             Set<String> written = new HashSet<>();
             for (JarEntryData entry : archive.entries()) {
                 if (entry.directory()) continue;

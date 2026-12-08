@@ -92,6 +92,8 @@ val azObfuscate = tasks.register("azObfuscate") {
         val profile = (findProperty("azobf.profile") as? String)?.takeIf { it.isNotBlank() } ?: "auto"
         val level = (findProperty("azobf.level") as? String)?.takeIf { it.isNotBlank() } ?: "strong"
         val heap = (findProperty("azobf.heap") as? String)?.takeIf { it.isNotBlank() } ?: "2g"
+        val shrinkEnabled = (findProperty("azobf.shrink") as? String)?.lowercase() != "false"
+        val keepNatives = (findProperty("azobf.keepNatives") as? String)?.takeIf { it.isNotBlank() }
 
         val baseName = inputJar.nameWithoutExtension
         val mappingFile = File(workDir, "$baseName.map")
@@ -151,6 +153,12 @@ val azObfuscate = tasks.register("azObfuscate") {
             "--level=$level",
             "-o=${outputJar.absolutePath}"
         )
+        if (shrinkEnabled) {
+            protectArgs.add("--shrink")
+        }
+        if (keepNatives != null) {
+            protectArgs.add("--keep-natives=$keepNatives")
+        }
         cpJars.forEach { protectArgs.add("-cp=${it.absolutePath}") }
         protectArgs.add(inputJar.absolutePath)
 

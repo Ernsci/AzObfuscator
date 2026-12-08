@@ -8,6 +8,7 @@ public class ProtectionConfig {
     public ReferenceConfig references = new ReferenceConfig();
     public KeepConfig keep = new KeepConfig();
     public MetadataConfig metadata = new MetadataConfig();
+    public ShrinkConfig shrink = new ShrinkConfig();
     public IntegrityConfig integrity = new IntegrityConfig();
 
     public static class RenamingConfig {
@@ -55,6 +56,14 @@ public class ProtectionConfig {
         public boolean removeLineNumbers = false;
         public boolean preserveAnnotations = true;
         public boolean preserveSignatures = true;
+    }
+
+    public static class ShrinkConfig {
+        public boolean enabled = false;
+        public int compressionLevel = 9;
+        public boolean removeUnusedClasses = true;
+        public boolean stripMetadataFiles = true;
+        public java.util.List<String> keepNativePlatforms = new java.util.ArrayList<>();
     }
 
     public static class IntegrityConfig {

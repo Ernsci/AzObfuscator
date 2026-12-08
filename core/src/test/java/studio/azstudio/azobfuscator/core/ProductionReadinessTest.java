@@ -135,6 +135,49 @@ class ProductionReadinessTest {
         assertEquals("ok", loaded.getMethod("register").invoke(null));
     }
 
+    @Test
+    void shrinkRemovesDeadClassesMetadataAndFilteredNatives(@TempDir Path tmp) throws Exception {
+        byte[] mainCls = buildReflectiveCallerClass("me/eren/shrink/Main", "me.eren.shrink.UsedHelper", "ping");
+        byte[] usedCls = buildBridgeClass("me/eren/shrink/UsedHelper", "ping");
+        byte[] deadCls = buildSimpleClass("me/eren/shrink/UnusedDeadClass", "java/lang/Object");
+        byte[] svcCls = buildSimpleClass("me/eren/shrink/ServiceImpl", "java/lang/Object");
+        byte[] pluginYml = "name: ShrinkDemo\nversion: 1.0.0\nmain: me.eren.shrink.Main\n".getBytes(StandardCharsets.UTF_8);
+
+        Path inJar = tmp.resolve("shrink-in.jar");
+        Path outJar = tmp.resolve("shrink-out.jar");
+        JarWriter.write(new JarArchive(List.of(
+                new JarEntryData("plugin.yml", pluginYml, false, 0L),
+                new JarEntryData("README.md", "bloat".repeat(200).getBytes(StandardCharsets.UTF_8), false, 0L),
+                new JarEntryData("META-INF/maven/demo/pom.xml", "<project/>".getBytes(StandardCharsets.UTF_8), false, 0L),
+                new JarEntryData("META-INF/services/com.example.Spi", "me.eren.shrink.ServiceImpl\n".getBytes(StandardCharsets.UTF_8), false, 0L),
+                new JarEntryData("org/sqlite/native/Linux/x86_64/libsqlitejdbc.so", new byte[1024], false, 0L),
+                new JarEntryData("org/sqlite/native/FreeBSD/x86_64/libsqlitejdbc.so", new byte[4096], false, 0L),
+                new JarEntryData("me/eren/shrink/Main.class", mainCls, false, 0L),
+                new JarEntryData("me/eren/shrink/UsedHelper.class", usedCls, false, 0L),
+                new JarEntryData("me/eren/shrink/UnusedDeadClass.class", deadCls, false, 0L),
+                new JarEntryData("me/eren/shrink/ServiceImpl.class", svcCls, false, 0L)
+        )), inJar);
+
+        AzObfuscatorConfig cfg = AzObfuscatorConfig.defaults();
+        cfg.reporting.enabled = false;
+        cfg.protection.shrink.enabled = true;
+        cfg.protection.shrink.compressionLevel = 9;
+        cfg.protection.shrink.removeUnusedClasses = true;
+        cfg.protection.shrink.stripMetadataFiles = true;
+        cfg.protection.shrink.keepNativePlatforms = List.of("Linux/x86_64");
+        new AzObfuscatorEngine().protect(inJar, outJar, cfg);
+
+        JarArchive out = JarReader.read(outJar);
+        assertTrue(out.contains("me/eren/shrink/Main.class"));
+        assertTrue(out.contains("me/eren/shrink/UsedHelper.class"));
+        assertFalse(out.contains("me/eren/shrink/UnusedDeadClass.class"));
+        assertFalse(out.contains("README.md"));
+        assertFalse(out.contains("META-INF/maven/demo/pom.xml"));
+        assertTrue(out.contains("META-INF/services/com.example.Spi"));
+        assertTrue(out.contains("org/sqlite/native/Linux/x86_64/libsqlitejdbc.so"));
+        assertFalse(out.contains("org/sqlite/native/FreeBSD/x86_64/libsqlitejdbc.so"));
+    }
+
     private static byte[] buildReflectiveCallerClass(String name, String targetFqcn, String methodName) {
         ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_MAXS);
         cw.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, name, null, "org/bukkit/plugin/java/JavaPlugin", null);

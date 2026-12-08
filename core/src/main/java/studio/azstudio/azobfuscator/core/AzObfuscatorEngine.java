@@ -21,6 +21,7 @@ import studio.azstudio.azobfuscator.protection.strings.ValueProtectionTransforme
 import studio.azstudio.azobfuscator.protection.metadata.MetadataTransformer;
 import studio.azstudio.azobfuscator.protection.controlflow.ControlFlowTransformer;
 import studio.azstudio.azobfuscator.protection.reference.ReferenceTransformer;
+import studio.azstudio.azobfuscator.protection.shrink.ShrinkTransformer;
 import studio.azstudio.azobfuscator.verification.ArchiveVerifier;
 import studio.azstudio.azobfuscator.verification.VerificationResult;
 
@@ -139,6 +140,25 @@ public final class AzObfuscatorEngine {
         );
         transformed = new MetadataTransformer().apply(transformed, meta);
 
+        boolean shrinkEnabled = config.protection.shrink != null && config.protection.shrink.enabled;
+        if (shrinkEnabled) {
+            java.util.Set<String> shrinkRoots = new java.util.HashSet<>();
+            for (studio.azstudio.azobfuscator.analysis.ClassAnalysis ca : analysis.classes().values()) {
+                if (ca.classSymbol().classification() == studio.azstudio.azobfuscator.analysis.SafetyClassification.PRESERVE) {
+                    String mapped = mappings.classes().get(ca.internalName());
+                    shrinkRoots.add(mapped != null ? mapped : ca.internalName());
+                }
+            }
+            ShrinkTransformer.Options shrinkOpts = new ShrinkTransformer.Options(
+                    true,
+                    config.protection.shrink.removeUnusedClasses,
+                    config.protection.shrink.stripMetadataFiles,
+                    config.protection.shrink.keepNativePlatforms,
+                    shrinkRoots
+            );
+            transformed = new ShrinkTransformer().apply(transformed, shrinkOpts);
+        }
+
         SignatureMode signatureMode = parseSignatureMode(config.signatures.mode);
         JarArchive outputArchive = SignatureHandler.apply(transformed, signatureMode);
 
@@ -151,7 +171,10 @@ public final class AzObfuscatorEngine {
         Path temp = Files.createTempFile(parent == null ? Path.of(".") : parent,
                 normalizedOutput.getFileName().toString(), ".tmp");
         try {
-            JarWriter.write(outputArchive, temp);
+            int compressionLevel = shrinkEnabled
+                    ? config.protection.shrink.compressionLevel
+                    : java.util.zip.Deflater.DEFAULT_COMPRESSION;
+            JarWriter.write(outputArchive, temp, compressionLevel);
             VerificationResult verification = ArchiveVerifier.verify(temp);
             if (!verification.success()) {
                 throw new IOException("Output verification failed: " + String.join("; ", verification.errors()));
