@@ -166,6 +166,18 @@ val azObfuscate = tasks.register("azObfuscate") {
         runJava(listOf(javaBin, "-Xmx$heap", "-jar", azobfJar.absolutePath) + protectArgs, "protect")
         runJava(listOf(javaBin, "-Xmx1g", "-jar", azobfJar.absolutePath, "verify", outputJar.absolutePath), "verify")
 
+        val centralJarsDir = File(System.getenv("AZOBF_JARS_DIR") ?: "/home/eren/Desktop/work/Minecraft-Plugins/jars")
+        if (centralJarsDir.isDirectory) {
+            val obfDest = File(centralJarsDir, "obfuscated/${inputJar.name}")
+            val unobfDest = File(centralJarsDir, "unobfuscated/${inputJar.name}")
+            obfDest.parentFile.mkdirs()
+            unobfDest.parentFile.mkdirs()
+            outputJar.copyTo(obfDest, overwrite = true)
+            inputJar.copyTo(unobfDest, overwrite = true)
+            logger.lifecycle("  Central obf   : ${obfDest.absolutePath}")
+            logger.lifecycle("  Central unobf : ${unobfDest.absolutePath}")
+        }
+
         logger.lifecycle("AzObfuscator release ready: ${outputJar.absolutePath}")
         logger.lifecycle("  SHA-256 : ${sha256(outputJar)}")
         logger.lifecycle("  Mappings: ${mappingFile.absolutePath}")

@@ -22,7 +22,7 @@ Usage: azobf-release.sh --input <plugin.jar> [options]
 
 Options:
   -i, --input <jar>         Input plugin JAR (required)
-  -o, --output <jar>        Output JAR path (default: <input-dir>/obf/<name>.jar)
+  -o, --output <jar>        Output JAR path (default: Minecraft-Plugins/jars/obfuscated/<name>.jar)
   --profile <platform>      Platform profile: auto, paper, folia, bukkit, spigot, purpur (default: auto)
   --level <level>           Protection level: balanced, strong, maximum (default: strong)
   --include <pattern>       Package glob to include (repeatable; auto-detected from plugin.yml if omitted)
@@ -68,8 +68,13 @@ fi
 INPUT="$(cd "$(dirname "$INPUT")" && pwd)/$(basename "$INPUT")"
 BASE_NAME="$(basename "$INPUT" .jar)"
 
+CENTRAL_JARS_DIR="${AZOBF_JARS_DIR:-/home/eren/Desktop/work/Minecraft-Plugins/jars}"
 if [[ -z "$OUTPUT" ]]; then
-  OUTPUT="$(dirname "$INPUT")/obf/${BASE_NAME}.jar"
+  if [[ -d "$CENTRAL_JARS_DIR/obfuscated" ]]; then
+    OUTPUT="$CENTRAL_JARS_DIR/obfuscated/${BASE_NAME}.jar"
+  else
+    OUTPUT="$(dirname "$INPUT")/obf/${BASE_NAME}.jar"
+  fi
 fi
 mkdir -p "$(dirname "$OUTPUT")"
 OUTPUT="$(cd "$(dirname "$OUTPUT")" && pwd)/$(basename "$OUTPUT")"
@@ -214,6 +219,13 @@ fi
 
 java "-Xmx${HEAP}" -jar "$AZOBF_FAT_JAR" "${ARGS[@]}"
 java -Xmx1g -jar "$AZOBF_FAT_JAR" verify "$OUTPUT"
+
+if [[ -d "$CENTRAL_JARS_DIR/unobfuscated" ]]; then
+  cp "$INPUT" "$CENTRAL_JARS_DIR/unobfuscated/${BASE_NAME}.jar"
+fi
+if [[ -d "$CENTRAL_JARS_DIR/obfuscated" && "$OUTPUT" != "$CENTRAL_JARS_DIR/obfuscated/${BASE_NAME}.jar" ]]; then
+  cp "$OUTPUT" "$CENTRAL_JARS_DIR/obfuscated/${BASE_NAME}.jar"
+fi
 
 SHA="$(sha256sum "$OUTPUT" | awk '{print $1}')"
 SIZE="$(du -h "$OUTPUT" | awk '{print $1}')"
